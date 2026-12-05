@@ -81,7 +81,7 @@ public final class EcosUiScreen extends Screen {
             scrollMemory.put(pageId,targetScroll);
             pageId=page; blocks=doc.blocks(page);
             selectedAura="";auraPage=0;
-            dragVertex=-1;mapVisible=false;
+            dragVertex=-1;mapVisible=false;mapManual=false;mapPanning=false;mapWorld="";districtTerrain.close();
             if(search!=null)search.setFocused(false);search=null;searchVisible=false;searchBusy=false;searchMessage="";idMode=false; pageChanged=System.nanoTime();
             scroll=targetScroll=returning?scrollMemory.getOrDefault(page,0.0):0; hover.clear(); focused="";
         }
@@ -448,75 +448,109 @@ public final class EcosUiScreen extends Screen {
     private int mapX,mapY,mapW,mapH,dragVertex=-1;
     private double mapScale,mapCenterX,mapCenterZ;
     private List<DistrictOverlay.Point> mapPoints=List.of();
-    private boolean mapVisible;
+    private boolean mapVisible,mapPanning,mapManual;
+    private String mapWorld="";
+    private final DistrictMapTerrain districtTerrain=new DistrictMapTerrain();
     private int districtMap(GuiGraphics g,int x,int y,int w,boolean draw){
         var data=object(model,"district");var points=DistrictOverlay.points(data);
-        if(points.isEmpty())return 0;
+        if(!data.has("world"))return 0;
         int h=Math.max(64,Math.min(148,contentH-18));
         if(w<48)return 0;
         if(!draw)return h+8;
         if(y<contentY||y+h>contentY+contentH)return h+8;
-        int minX=points.stream().mapToInt(DistrictOverlay.Point::x).min().orElse(0),maxX=points.stream().mapToInt(DistrictOverlay.Point::x).max().orElse(0);
-        int minZ=points.stream().mapToInt(DistrictOverlay.Point::z).min().orElse(0),maxZ=points.stream().mapToInt(DistrictOverlay.Point::z).max().orElse(0);
+        var player=Minecraft.getInstance().player;
+        int playerX=player==null?0:player.getBlockX(),playerZ=player==null?0:player.getBlockZ();
+        int minX=points.stream().mapToInt(DistrictOverlay.Point::x).min().orElse(playerX),maxX=points.stream().mapToInt(DistrictOverlay.Point::x).max().orElse(playerX);
+        int minZ=points.stream().mapToInt(DistrictOverlay.Point::z).min().orElse(playerZ),maxZ=points.stream().mapToInt(DistrictOverlay.Point::z).max().orElse(playerZ);
+        String world=string(data,"world","");
+        if(!world.equals(mapWorld)){mapWorld=world;mapManual=false;mapPanning=false;dragVertex=-1;}
         if(dragVertex<0){
-            mapCenterX=((double)minX+maxX)/2;mapCenterZ=((double)minZ+maxZ)/2;
-            mapScale=Math.min((w-24)/Math.max(16.0,maxX-minX),(h-28)/Math.max(16.0,maxZ-minZ))*.85;
+            if(!mapManual){
+                mapCenterX=((double)minX+maxX)/2;mapCenterZ=((double)minZ+maxZ)/2;
+                mapScale=Math.min((w-24)/Math.max(96.0,maxX-minX),(h-28)/Math.max(96.0,maxZ-minZ))*.85;
+                mapScale=Math.max(.000003,Math.min(8,mapScale));
+            }
             mapPoints=points;
         }
         mapX=x;mapY=y;mapW=w;mapH=h;mapVisible=true;
         g.fill(x,y,x+w,y+h,doc.rail);
-        for(int i=0;i<w;i+=16)g.fill(x+i,y,x+i+1,y+h,doc.line);
-        for(int i=0;i<h;i+=16)g.fill(x,y+i,x+w,y+i+1,doc.line);
+        double gridStep=16;
+        while(gridStep*mapScale<14)gridStep*=2;
+        double gridPixels=gridStep*mapScale;
+        double firstX=x+w/2.0+(Math.floor((mapCenterX-w/(2*mapScale))/gridStep)*gridStep-mapCenterX)*mapScale;
+        double firstY=y+h/2.0+(Math.floor((mapCenterZ-h/(2*mapScale))/gridStep)*gridStep-mapCenterZ)*mapScale;
+        for(double i=firstX;i<x+w;i+=gridPixels)if(i>=x)g.fill((int)i,y,(int)i+1,y+h,doc.line);
+        for(double i=firstY;i<y+h;i+=gridPixels)if(i>=y)g.fill(x,(int)i,x+w,(int)i+1,doc.line);
         g.enableScissor(x,y,x+w,y+h);
         try{
+            String source=districtTerrain.draw(g,x,y,w,h,mapCenterX,mapCenterZ,mapScale,string(data,"dimension",""));
+            if(player!=null&&Minecraft.getInstance().level!=null&&Minecraft.getInstance().level.dimension().location().toString().equals(string(data,"dimension",""))){
+                int playerPX=px(playerX),playerPZ=pz(playerZ);
+                g.fill(playerPX-3,playerPZ-3,playerPX+4,playerPZ+4,0xfff7f8fa);
+                g.fill(playerPX-2,playerPZ-2,playerPX+3,playerPZ+3,0xff263143);
+            }
             for(int i=0;i<mapPoints.size();i++){
                 var a=mapPoints.get(i);
                 int ax=px(a.x()),ay=pz(a.z());
                 if(i+1<mapPoints.size()||flag(data,"closed",false)){
                     var b=mapPoints.get((i+1)%mapPoints.size());
-                    mapLine(g,ax,ay,px(b.x()),pz(b.z()),doc.accent);
+                    mapLine(g,ax,ay,px(b.x()),pz(b.z()),0xfff7f8fa,3);
+                    mapLine(g,ax,ay,px(b.x()),pz(b.z()),doc.accent,1);
                 }
                 g.fill(ax-2,ay-2,ax+3,ay+3,i==dragVertex?doc.ink:doc.accent);
-                g.drawString(font,Integer.toString(i+1),ax+4,ay-10,doc.ink,false);
+                g.drawString(font,Integer.toString(i+1),ax+4,ay-10,0xffffffff,true);
             }
             if(data.has("spawn")){
                 var spawn=data.getAsJsonArray("spawn");
                 int sx=px(spawn.get(0).getAsInt()),sy=pz(spawn.get(1).getAsInt());
                 g.fill(sx-4,sy-1,sx+5,sy+2,doc.ink);g.fill(sx-1,sy-4,sx+2,sy+5,doc.ink);
             }
+            String coords=source+" / "+Math.round(mapCenterX)+", "+Math.round(mapCenterZ);
+            int labelW=Math.min(w-42,font.width(coords)+8);
+            g.fill(x+4,y+4,x+4+labelW,y+17,0xd9202c3d);
+            if(labelW>8)g.drawString(font,fit(coords,labelW-8),x+8,y+6,0xfff3f5f8,false);
+            g.fill(x+w-33,y+4,x+w-4,y+17,0xd9202c3d);
+            g.drawString(font,"复位",x+w-29,y+6,0xfff3f5f8,false);
         }finally{g.disableScissor();}
         return h+8;
     }
     private int px(int x){return mapX+mapW/2+(int)Math.round((x-mapCenterX)*mapScale);}
     private int pz(int z){return mapY+mapH/2+(int)Math.round((z-mapCenterZ)*mapScale);}
-    private static void mapLine(GuiGraphics g,int x,int y,int xx,int yy,int color){
+    private static void mapLine(GuiGraphics g,int x,int y,int xx,int yy,int color,int thickness){
         double len=Math.hypot(xx-x,yy-y);
         if(len<.5)return;
         g.pose().pushPose();
         try{
             g.pose().translate(x,y,0);
             g.pose().mulPose(com.mojang.math.Axis.ZP.rotation((float)Math.atan2(yy-y,xx-x)));
-            g.fill(0,0,(int)Math.ceil(len),1,color);
+            g.fill(0,-thickness/2,(int)Math.ceil(len),thickness-thickness/2,color);
         }finally{g.pose().popPose();}
     }
     private boolean mapClick(double x,double y){
         if(!mapVisible||!inputReady||!inside(x,y,mapX,mapY,mapW,mapH))return false;
+        if(inside(x,y,mapX+mapW-33,mapY+4,29,13)){mapManual=false;return true;}
         for(int i=mapPoints.size()-1;i>=0;i--){
             var p=mapPoints.get(i);
-            if(Math.hypot(x-px(p.x()),y-pz(p.z()))<=7){dragVertex=i;return true;}
+            if(Math.hypot(x-px(p.x()),y-pz(p.z()))<=7){dragVertex=i;mapManual=true;return true;}
         }
-        return false;
+        mapPanning=true;mapManual=true;return true;
     }
     @Override public boolean mouseDragged(double x,double y,int button,double dx,double dy){
+        if(mapPanning&&button==0){
+            mapCenterX=Math.max(-30000000,Math.min(30000000,mapCenterX-dx/mapScale));
+            mapCenterZ=Math.max(-30000000,Math.min(30000000,mapCenterZ-dy/mapScale));
+            return true;
+        }
         if(dragVertex>=0&&button==0&&mapVisible){
             x=Math.max(mapX+3,Math.min(mapX+mapW-3,x));y=Math.max(mapY+3,Math.min(mapY+mapH-3,y));
-            int wx=(int)Math.round(mapCenterX+(x-mapX-mapW/2.0)/mapScale),wz=(int)Math.round(mapCenterZ+(y-mapY-mapH/2.0)/mapScale);
+            int wx=(int)Math.round(Math.max(-30000000,Math.min(30000000,mapCenterX+(x-mapX-mapW/2.0)/mapScale))),wz=(int)Math.round(Math.max(-30000000,Math.min(30000000,mapCenterZ+(y-mapY-mapH/2.0)/mapScale)));
             var copy=new ArrayList<>(mapPoints);copy.set(dragVertex,new DistrictOverlay.Point(wx,wz));mapPoints=copy;
             return true;
         }
         return super.mouseDragged(x,y,button,dx,dy);
     }
     @Override public boolean mouseReleased(double x,double y,int button){
+        if(mapPanning&&button==0){mapPanning=false;return true;}
         if(dragVertex>=0&&button==0){
             if(dragVertex>=mapPoints.size()){dragVertex=-1;return true;}
             var p=mapPoints.get(dragVertex);
@@ -880,6 +914,13 @@ public final class EcosUiScreen extends Screen {
     }
     @Override public boolean mouseScrolled(double x,double y,double sx,double sy) {
         if(!inputReady || closing!=0) return false;
+        if(mapVisible&&inside(x,y,mapX,mapY,mapW,mapH)&&dragVertex<0){
+            double before=mapScale;
+            mapScale=Math.max(.000003,Math.min(8,mapScale*Math.pow(1.25,sy!=0?sy:sx)));
+            mapCenterX=Math.max(-30000000,Math.min(30000000,mapCenterX+(x-mapX-mapW/2.0)*(1/before-1/mapScale)));
+            mapCenterZ=Math.max(-30000000,Math.min(30000000,mapCenterZ+(y-mapY-mapH/2.0)*(1/before-1/mapScale)));
+            mapManual=true;return true;
+        }
         if(inside(x,y,navX,navY,navW,navH)) navTarget=Math.max(0,Math.min(navMax,navTarget-(sy!=0?sy:sx)*30));
         else if(inside(x,y,contentX,contentY,contentW,contentH)) targetScroll=Math.max(0,Math.min(maxScroll,targetScroll-sy*38));
         else return false;
@@ -925,6 +966,7 @@ public final class EcosUiScreen extends Screen {
         inputReady=false; zones.clear();
         if(closeFrom==0 || doc.closeMs==0) finishClose();
     }
+    @Override public void removed(){districtTerrain.close();super.removed();}
     private void finishClose() { UiClient.sendAction("close",""); super.onClose(); }
     @Override public boolean isPauseScreen() { return false; }
     private String fit(String s,int w) { if(w<=0)return ""; return font.width(s)<=w?s:font.plainSubstrByWidth(s,Math.max(0,w-font.width("…")))+"…"; }
