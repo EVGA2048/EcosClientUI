@@ -87,6 +87,7 @@ public final class UiClient {
         o.addProperty("workspace", true);
         o.addProperty("music", true);
         o.addProperty("menuSearch", true);
+        o.addProperty("adminToast", true);
         send(o);
         LOG.info("ECOS UI HELLO sent, cached uiVersion={}", UiCache.version());
     }

@@ -24,6 +24,7 @@ public final class EcosHud {
     private static final ArrayDeque<Notice> queue=new ArrayDeque<>();
     private static final SystemToast.SystemToastId FRIEND=new SystemToast.SystemToastId(3600);
     private static final SystemToast.SystemToastId MAIL=new SystemToast.SystemToastId(3600);
+    private static final SystemToast.SystemToastId ADMIN=new SystemToast.SystemToastId(5000);
     private static final SystemToast.SystemToastId SYNC=new SystemToast.SystemToastId(3000);
     private static UiDocument doc=new UiDocument(UiCache.definition());
     private static String region="",world="";
@@ -42,7 +43,7 @@ public final class EcosHud {
     static void clear() {
         queue.clear(); region=world=""; unread=ping=-1; stateKnown=false;
         var toasts=Minecraft.getInstance().getToasts();
-        SystemToast.forceHide(toasts,FRIEND);SystemToast.forceHide(toasts,MAIL);SystemToast.forceHide(toasts,SYNC);
+        SystemToast.forceHide(toasts,FRIEND);SystemToast.forceHide(toasts,MAIL);SystemToast.forceHide(toasts,SYNC);SystemToast.forceHide(toasts,ADMIN);
         received=total=0; syncStart=syncComplete=lastFrame=0; syncDisplayed=0;
     }
     static String region() { return region; }
@@ -61,6 +62,11 @@ public final class EcosHud {
         ping=integer(o,"ping",-1,-1,60000); stateKnown=true;
     }
     static void event(JsonObject o) {
+        if("admin".equals(string(o,"kind",""))){
+            if(doc.hudEnabled)SystemToast.add(Minecraft.getInstance().getToasts(),ADMIN,
+                    Component.literal(string(o,"title","保险")),Component.literal(string(o,"body","")));
+            return;
+        }
         if(!"friend".equals(string(o,"kind",""))) return;
         boolean online=flag(o,"online",true);
         notice("friends",doc.hudLabel(online?"friendOnline":"friendOffline",online?"好友上线":"好友离线"),

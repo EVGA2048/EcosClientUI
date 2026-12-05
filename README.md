@@ -6,13 +6,13 @@ ECOS 是 EtherStories 的客户端终端。服务端提供界面定义、页面�
 
 ## 安装
 
-构建：`./gradlew build`。产物：`build/libs/ecos-ui-0.7.0.jar`。
-客户端安装模组；服务端安装 ES2UniPlugin 1.20.91。
+构建：`./gradlew build`。产物：`build/libs/ecos-ui-0.7.1.jar`。
+客户端安装模组；服务端安装 ES2UniPlugin 1.20.92。
 
 ## 界面
 
 个人工作区显示原版玩家模型、生命值及个人信息。书签切换功能页面，支持独立滚动、键盘导航和路由回退。
-好友、邮件、同步通知使用 Minecraft 原版 Toast 队列；地区指示位于左侧。
+好友、邮件、同步通知使用 Minecraft 原版 Toast 队列；地区指示位于左侧。管理员书签显示审计日志；资产恢复申请及异常申请使用原版通知。
 音乐页使用原生文本输入框，支持搜索、结果分页和 ID 点歌。AllMusic 继续负责音频、费用、队列与点歌结果。
 封面优先使用 AllMusic 图像数据；可选 HTTPS 网易云 CDN 回退。无封面时显示唱片。
 
