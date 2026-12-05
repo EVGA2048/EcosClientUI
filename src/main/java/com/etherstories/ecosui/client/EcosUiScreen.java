@@ -155,7 +155,7 @@ public final class EcosUiScreen extends Screen {
         g.enableScissor(x,y,right,Math.min(bottom,y+contentReveal));
         try {
         String clientVersion="ECOS v"+com.etherstories.ecosui.EcosUi.VERSION;
-        String revision="UIR "+UiCache.revision();
+        String revision="DSI "+UiCache.revision();
         int ping=EcosHud.ping();
         String signal=ping<0||w<150?"":ping+" ms";
         int reserved=signal.isEmpty()?42:font.width(signal)+66;
@@ -236,7 +236,7 @@ public final class EcosUiScreen extends Screen {
             g.drawString(font,clientVersion+" / "+revision,paneX+8,bottom-12,doc.muted,false);
         }
         if(inputReady&&inside(mx,my,paneX+4,bottom-footerH,Math.max(0,right-paneX-8),footerH))
-            previewTooltip=Component.literal(clientVersion+" / "+revision+" · 界面定义版本");
+            previewTooltip=Component.literal(clientVersion+" / "+revision+" · 定义同步标识");
         if(!signal.isEmpty() && w>=150) {
             int sx=right-46-font.width(signal)-15;
             int bars=ping<50?4:ping<120?3:ping<250?2:1;
