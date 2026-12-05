@@ -49,11 +49,17 @@ public final class EcosUiScreen extends Screen {
     void ticker(JsonArray values){liveTicker=values;}
 
     private boolean menuSearch(){return flag(model,"menuSearch",false);}
+    private String formAction(){return string(model,"formAction","");}
     void searchStatus(String message,boolean busy){if(!menuSearch())return;searchMessage=message;searchBusy=busy;if(!busy)searchSent=0;}
     private void submitSearch(){
         if(search==null||searchBusy)return;
         String query=search.getValue().trim();
         if(query.isBlank())return;
+        if(!formAction().isBlank()){
+            UiClient.sendAction(formAction(),query);
+            search.setFocused(false);
+            return;
+        }
         searchBusy=true;searchSent=System.nanoTime();searchMessage=idMode?"提交中":"搜索中";
         UiClient.sendAction(idMode?"music.id":pageId.equals("music-search")?"ms.retry":"music.search",query);
     }
@@ -79,6 +85,8 @@ public final class EcosUiScreen extends Screen {
             if(search!=null)search.setFocused(false);search=null;searchVisible=false;searchBusy=false;searchMessage="";idMode=false; pageChanged=System.nanoTime();
             scroll=targetScroll=returning?scrollMemory.getOrDefault(page,0.0):0; hover.clear(); focused="";
         }
+        if(search!=null&&!string(next,"formValue","").equals(string(model,"formValue",""))&&next.has("formValue"))
+            search.setValue(string(next,"formValue",""));
         model=next;liveTicker=array(next,"ticker"); zones.clear();
         if(hover.size()>512) hover.clear();
     }
@@ -567,12 +575,14 @@ public final class EcosUiScreen extends Screen {
             int slot=start+d-1,bx=x+slot%7*(cellW+gap),by=y+48+slot/7*(cellH+gap);
             String date=month+"-"+String.format(Locale.ROOT,"%02d",d);
             boolean current=date.equals(today),future=date.compareTo(today)>0,checked=done.contains(d);
-            String action=!checked&&!future?(current?"ck.do":tickets>0?"ck.makeup":""):"";
+            boolean expired=false;
+            try{expired=java.time.LocalDate.parse(date).isBefore(java.time.LocalDate.parse(today).minusDays(60));}catch(RuntimeException ignored){}
+            String action=!checked&&!future&&!expired?(current?"ck.do":tickets>0?"ck.makeup":""):"";
             g.fill(bx,by,bx+cellW,by+cellH,checked?doc.hover:doc.rail);
             if(current)g.fill(bx,by,bx+cellW,by+2,doc.accent);
             int color=checked?doc.accent:future?doc.muted:doc.ink;
             g.drawString(font,Integer.toString(d),bx+4,by+5,color,false);
-            String state=checked?"已签":future?"":current?"签到":tickets>0?"补签":"未签";
+            String state=checked?"已签":future?"":current?"签到":tickets>0&&!expired?"补签":"未签";
             g.drawString(font,fit(state,cellW-7),bx+4,by+18,color,false);
             if(!action.isBlank()){
                 Zone z=new Zone(bx,by,cellW,cellH,action,date,action+"\u0000"+date);
@@ -712,6 +722,7 @@ public final class EcosUiScreen extends Screen {
                     cursor+=22;
                     if(!sub.isBlank()) cursor=wrap(g,sub,x,cursor,w,doc.muted,draw)+5;
                     cursor+=5;
+                    if(!formAction().isBlank())cursor+=drawSearch(g,x,cursor,w,mx,my,draw);
                 }
                 case "text" -> {
                     for(JsonElement e:array(model,"text")) if(e.isJsonPrimitive()) {
@@ -731,6 +742,7 @@ public final class EcosUiScreen extends Screen {
                         JsonObject b=e.getAsJsonObject();
                         String action=string(b,"action",""),raw=string(b,"raw","");
                         if(!block.matches(action)) continue;
+                        if(!formAction().isBlank()&&formAction().equals(action)&&raw.isBlank())continue;
                         if(pageId.equals("checkin")&&model.has("calendar")&&blocks.stream().anyMatch(v->v.type().equals("calendar")))continue;
                         if(pageId.equals("aura")&&action.equals("aura.go")&&blocks.stream().anyMatch(v->v.type().equals("aura")))continue;
                         if(pageId.equals("insurance")&&action.equals("ins.preview")&&blocks.stream().anyMatch(v->v.type().equals("insurance")))continue;
@@ -739,8 +751,10 @@ public final class EcosUiScreen extends Screen {
                         int bx=x+(i%cols)*(cellW+gap),by=cursor+(i/cols)*(cellH+gap);
                         Zone z=new Zone(bx,by,cellW,cellH,action,raw,action+"\u0000"+raw);
                         if(draw && z.intersects(contentX,contentY,contentW,contentH)) {
-                            g.fill(bx,by,bx+cellW,by+cellH,doc.rail);
-                            drawZone(g,z,mx,my,false);
+                            if(!action.isBlank()){
+                                g.fill(bx,by,bx+cellW,by+cellH,doc.rail);
+                                drawZone(g,z,mx,my,false);
+                            }
                             g.fill(bx,by+cellH-1,bx+cellW,by+cellH,doc.line);
                             if(launcher) {
                                 ItemStack icon=icons.computeIfAbsent(action,key->{
@@ -767,7 +781,7 @@ public final class EcosUiScreen extends Screen {
                                 }
                                 g.drawString(font,fit(string(b,"label",""),cellW-pad-16),bx+pad,by+7,doc.ink,false);
                                 g.drawString(font,fit(string(b,"hint",""),cellW-pad-8),bx+pad,by+21,doc.muted,false);
-                                if(cellW>=26) g.drawString(font,">",bx+cellW-12,by+7,doc.accent,false);
+                                if(!action.isBlank()&&cellW>=26) g.drawString(font,">",bx+cellW-12,by+7,doc.accent,false);
                             }
                             if(!action.isBlank()) addClipped(z,contentX,contentY,contentW,contentH);
                         }
@@ -790,21 +804,24 @@ public final class EcosUiScreen extends Screen {
     }
     private int drawSearch(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw){
         if(w<80)return 0;
-        if(!draw)return 40;
-        if(y<contentY||y+24>contentY+contentH)return 40;
-        int buttonW=38,modeW=pageId.equals("music")?30:0;
+        int height=menuSearch()?40:30;
+        if(!draw)return height;
+        if(y<contentY||y+24>contentY+contentH)return height;
+        int buttonW=38,modeW=menuSearch()&&pageId.equals("music")?30:0;
         int fieldW=Math.max(16,w-buttonW-modeW-8);
         if(search==null){
-            search=new EditBox(font,x,y,fieldW,22,Component.literal("搜索歌曲"));
-            search.setMaxLength(100);search.setValue(string(model,"query",""));
-            search.setHint(Component.literal("歌曲或歌手"));
+            String hint=string(model,"formHint","歌曲或歌手");
+            search=new EditBox(font,x,y,fieldW,22,Component.literal(hint));
+            search.setMaxLength(switch(formAction()){case "grant.lookup"->16;case "grant.amount"->5;case "district.name"->64;default->100;});
+            search.setValue(menuSearch()?string(model,"query",""):string(model,"formValue",""));
+            search.setHint(Component.literal(hint));
         }
         search.setX(x);search.setY(y);search.setWidth(fieldW);
         search.setEditable(!searchBusy);searchVisible=true;
         search.render(g,mx,my,0);
         Zone submit=new Zone(x+fieldW+4,y,buttonW,22,"$search","","$search");
         g.fill(submit.x,submit.y,submit.x+submit.w,submit.y+submit.h,doc.accent);
-        g.drawString(font,fit(idMode?"点歌":"搜索",buttonW-8),submit.x+5,y+7,doc.surface,false);
+        g.drawString(font,fit(string(model,"formButton",idMode?"点歌":"搜索"),buttonW-8),submit.x+5,y+7,doc.surface,false);
         addClipped(submit,contentX,contentY,contentW,contentH);
         if(modeW>0){
             Zone mode=new Zone(x+w-modeW,y,modeW,22,"$searchMode","","$searchMode");
@@ -812,8 +829,8 @@ public final class EcosUiScreen extends Screen {
             g.drawString(font,idMode?"歌名":"ID",mode.x+5,y+7,doc.ink,false);
             addClipped(mode,contentX,contentY,contentW,contentH);
         }
-        if(!searchMessage.isBlank())g.drawString(font,fit(searchMessage,w),x,y+27,doc.muted,false);
-        return 40;
+        if(menuSearch()&&!searchMessage.isBlank())g.drawString(font,fit(searchMessage,w),x,y+27,doc.muted,false);
+        return height;
     }
 
     private int wrap(GuiGraphics g,String s,int x,int y,int w,int color,boolean draw) {
