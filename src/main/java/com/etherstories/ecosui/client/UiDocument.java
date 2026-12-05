@@ -14,13 +14,23 @@ final class UiDocument {
     final int accent, surface, rail, ink, muted, line, hover, backdrop;
     final int maxWidth, maxHeight, railWidth, gap, openMs, pageMs, hoverMs, scrollMs, closeMs;
     final String brand, caption, close, back, empty, navigation;
-    private final JsonObject root;
+    final boolean hudEnabled, cornerMark;
+    final int hudDuration, regionDuration, hudMotion, hudMax, hudMargin;
+    private final JsonObject root, hud;
 
     UiDocument(JsonObject root) {
         this.root = root == null ? new JsonObject() : root;
         JsonObject t = object(this.root, "theme"), w = object(this.root, "window");
         JsonObject m = object(this.root, "motion"), l = object(this.root, "labels");
         JsonObject shell = object(this.root, "shell");
+        hud=object(this.root,"hud");
+        hudEnabled=flag(hud,"enabled",true);
+        cornerMark=flag(shell,"cornerMark",true);
+        hudDuration=integer(hud,"duration",3600,1000,10000);
+        regionDuration=integer(hud,"regionDuration",2800,1000,10000);
+        hudMotion=integer(hud,"motion",180,0,500);
+        hudMax=integer(hud,"maxVisible",3,1,5);
+        hudMargin=integer(hud,"margin",10,4,24);
         accent = color(t,"accent",0xff2855d9);
         surface = color(t,"panel",0xfff5f6f8);
         rail = color(t,"panel2",0xffe6e9ee);
@@ -35,7 +45,7 @@ final class UiDocument {
         gap = integer(shell,"gap",12,6,24);
         navigation = string(shell,"navigation","rail");
         brand = string(shell,"brand","ECOS");
-        caption = string(shell,"caption","ETHERSTORIES");
+        caption = string(shell,"caption","ETHARIA / CIVIC NETWORK");
         close = string(l,"close","关闭");
         back = string(l,"back","返回");
         empty = string(l,"empty","暂无内容");
@@ -71,6 +81,13 @@ final class UiDocument {
     }
     String tabCode(String id, int index) {
         return string(object(root,"navigationCodes"),id,String.format(java.util.Locale.ROOT,"%02d",index+1));
+    }
+    boolean hudKind(String kind) { return hudEnabled && flag(hud,kind,true); }
+    String hudLabel(String key,String fallback) { return string(object(hud,"labels"),key,fallback); }
+    String icon(String action) { return string(object(root,"icons"),action,""); }
+    static boolean flag(JsonObject o,String key,boolean fallback) {
+        try { return o.has(key) && o.get(key).isJsonPrimitive() ? o.get(key).getAsBoolean() : fallback; }
+        catch(RuntimeException ex) { return fallback; }
     }
     static JsonObject object(JsonObject o,String key) {
         return o != null && o.has(key) && o.get(key).isJsonObject() ? o.getAsJsonObject(key) : new JsonObject();

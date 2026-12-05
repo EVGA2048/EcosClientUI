@@ -73,6 +73,7 @@ public final class UiClient {
         transfer = null;
         chunks = null;
         pendingVersion = null;
+        EcosHud.clear();
     }
 
     private static void sendHello() {
@@ -82,6 +83,7 @@ public final class UiClient {
         o.addProperty("protocol", EcosUi.PROTOCOL);
         o.addProperty("uiVersion", UiCache.version());
         o.addProperty("mod", EcosUi.VERSION);
+        o.addProperty("hud", true);
         send(o);
         LOG.info("ECOS UI HELLO sent, cached uiVersion={}", UiCache.version());
     }
@@ -97,6 +99,9 @@ public final class UiClient {
                 case "DEF_END" -> onDefEnd(o);
                 case "SCREEN" -> onScreen(o);
                 case "CLOSE" -> onClose();
+                case "HUD_STATE" -> { if(active()) EcosHud.state(o); }
+                case "HUD_EVENT" -> { if(active()) EcosHud.event(o); }
+                case "HUD_CLEAR" -> EcosHud.clear();
                 default -> { }
             }
         } catch (Throwable t) {
@@ -111,7 +116,7 @@ public final class UiClient {
         int protocol = o.has("protocol") ? o.get("protocol").getAsInt() : 0;
         allowed = !failed && "auto".equals(mode) && protocol == EcosUi.PROTOCOL;
         if (o.has("error")) say(o.get("error").getAsString());
-        if (!allowed) closeScreen();
+        if (!allowed) { EcosHud.clear(); closeScreen(); }
         LOG.info("ECOS UI mode={} allowed={} uiVersion={}", mode, allowed,
                 o.has("uiVersion") ? o.get("uiVersion").getAsString() : "?");
     }
@@ -121,6 +126,8 @@ public final class UiClient {
         pendingVersion = o.has("version") ? o.get("version").getAsString() : "";
         int total = o.has("total") ? o.get("total").getAsInt() : 0;
         chunks = allowed && total > 0 && total <= 64 ? new String[total] : null;
+        if(chunks!=null) EcosHud.syncBegin(total);
+        else EcosHud.syncAbort();
     }
 
     private static void onDefChunk(JsonObject o) {
@@ -131,6 +138,9 @@ public final class UiClient {
         String data = o.has("data") ? o.get("data").getAsString() : "";
         if (data.length() > 12000) throw new IllegalArgumentException("UI chunk too large");
         chunks[i] = data;
+        int count=0;
+        for(String part:chunks) if(part!=null) count++;
+        EcosHud.syncChunk(count);
     }
 
     private static void onDefEnd(JsonObject o) {
@@ -141,6 +151,8 @@ public final class UiClient {
             if (chunk == null) {
                 LOG.warn("ECOS UI 定义缺块，放弃本次更新");
                 chunks = null;
+                transfer = null;
+                EcosHud.syncAbort();
                 return;
             }
             sb.append(chunk);
@@ -156,6 +168,8 @@ public final class UiClient {
             int schema = def.has("schema") ? def.get("schema").getAsInt() : 1;
             if (schema < 1 || schema > 2) throw new IllegalArgumentException("Unsupported UI schema " + schema);
             UiCache.save(pendingVersion, def);
+            EcosHud.reload();
+            EcosHud.syncDone();
             LOG.info("ECOS UI 定义已更新到版本 {}", pendingVersion);
             Minecraft mc = Minecraft.getInstance();
             if (mc.screen instanceof EcosUiScreen screen) screen.reloadDefinition();
@@ -187,6 +201,8 @@ public final class UiClient {
         if (mc.screen instanceof EcosUiScreen) mc.setScreen(null);
     }
 
+    static boolean active() { return allowed && !failed; }
+
     public static void sendAction(String action, String raw) {
         if (!allowed || failed) return;
         JsonObject o = new JsonObject();
@@ -200,6 +216,7 @@ public final class UiClient {
         if (failed) return;
         failed = true;
         allowed = false;
+        EcosHud.clear();
         JsonObject o = new JsonObject();
         o.addProperty("t", "FAILED");
         o.addProperty("reason", String.valueOf(t).substring(0, Math.min(120, String.valueOf(t).length())));

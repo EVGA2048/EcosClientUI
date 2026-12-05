@@ -1,0 +1,156 @@
+package com.etherstories.ecosui.client;
+
+import com.etherstories.ecosui.EcosUi;
+import com.google.gson.JsonObject;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import java.util.ArrayDeque;
+import java.util.Iterator;
+import static com.etherstories.ecosui.client.UiDocument.*;
+
+/** Game HUD, independent of the terminal screen. Receives only server-confirmed state. */
+@EventBusSubscriber(modid=EcosUi.MODID,value=Dist.CLIENT)
+public final class EcosHud {
+    private record Notice(String kind,String title,String body,boolean online,long start,int duration) {}
+    private static final ArrayDeque<Notice> queue=new ArrayDeque<>();
+    private static UiDocument doc=new UiDocument(UiCache.definition());
+    private static String region="",world="";
+    private static int unread=-1,ping=-1,received=0,total=0;
+    private static long syncStart,syncComplete;
+    private static boolean stateKnown;
+    private static double syncDisplayed;
+    private static long lastFrame;
+    private EcosHud() {}
+
+    static void reload() {
+        doc=new UiDocument(UiCache.definition());
+        if(!doc.hudEnabled) clear();
+        else queue.removeIf(n->!doc.hudKind(n.kind));
+    }
+    static void clear() {
+        queue.clear(); region=world=""; unread=ping=-1; stateKnown=false;
+        received=total=0; syncStart=syncComplete=lastFrame=0; syncDisplayed=0;
+    }
+    static String region() { return region; }
+    static int unread() { return unread; }
+    static int ping() { return ping; }
+    static void state(JsonObject o) {
+        String next=string(o,"region",""), nextWorld=string(o,"world","");
+        int nextUnread=integer(o,"unread",0,0,1000000);
+        boolean changed=flag(o,"regionChanged",false), newMail=flag(o,"newMail",false);
+        if(doc.hudKind("region") && (changed || (!stateKnown && !next.isBlank()))) {
+            notice("region",doc.hudLabel("region","地区"),next.isBlank()?doc.hudLabel("outside","未划分地区"):next,true);
+        }
+        if(doc.hudKind("mail") && newMail)
+            notice("mail",doc.hudLabel("mail","新邮件"),nextUnread+" 封未读",true);
+        region=next;world=nextWorld;unread=nextUnread;
+        ping=integer(o,"ping",-1,-1,60000); stateKnown=true;
+    }
+    static void event(JsonObject o) {
+        if(!"friend".equals(string(o,"kind",""))) return;
+        boolean online=flag(o,"online",true);
+        notice("friends",doc.hudLabel(online?"friendOnline":"friendOffline",online?"好友上线":"好友离线"),
+                string(o,"body",""),online);
+    }
+    private static void notice(String kind,String title,String body,boolean online) {
+        if(!doc.hudKind(kind) || body.isBlank()) return;
+        long now=System.nanoTime();
+        queue.removeIf(n->n.start+n.duration*1_000_000L<=now || (kind.equals("region") && n.kind.equals(kind))
+                || (kind.equals("mail") && n.kind.equals(kind)) || (kind.equals("friends") && n.kind.equals(kind) && n.body.equals(body)));
+        while(queue.size()>=doc.hudMax) queue.removeFirst();
+        queue.addLast(new Notice(kind,title,body,online,now,kind.equals("region")?doc.regionDuration:doc.hudDuration));
+    }
+    static void syncBegin(int count) {
+        received=0;total=count;syncStart=System.nanoTime();syncComplete=0;syncDisplayed=0;
+    }
+    static void syncChunk(int count) {received=Math.min(count,total);}
+    static void syncDone() {
+        if(total>0) {received=total;syncComplete=System.nanoTime();}
+    }
+    static void syncAbort() {received=total=0;syncStart=syncComplete=0;syncDisplayed=0;}
+    @SubscribeEvent public static void renderGame(RenderGuiEvent.Post event) {
+        Minecraft mc=Minecraft.getInstance();
+        if(mc.player==null || mc.options.hideGui || mc.screen!=null || !UiClient.active()) return;
+        render(event.getGuiGraphics(),mc.font,mc.getWindow().getGuiScaledWidth(),mc.getWindow().getGuiScaledHeight(),false);
+    }
+    static void render(GuiGraphics g,Font font,int width,int height,boolean terminal) {
+        if(!UiClient.active() || !doc.hudEnabled || width<90 || height<50) return;
+        long now=System.nanoTime();
+        double dt=Math.min(100,Math.max(0,(now-lastFrame)/1_000_000.0));lastFrame=now;
+        queue.removeIf(n->n.start+n.duration*1_000_000L<=now);
+        int margin=doc.hudMargin;
+        int y=terminal?Math.max(margin,height-margin-38):margin;
+        if(total>0 && doc.hudKind("sync")) {
+            if((syncComplete>0 && now-syncComplete>1_300_000_000L)
+                    || (syncComplete==0 && now-syncStart>15_000_000_000L)) syncAbort();
+            else {
+                int w=Math.min(188,width-2*margin),x=width-margin-w;
+                if(w>=70) {
+                    String label=syncComplete>0?doc.hudLabel("synced","界面定义已同步"):doc.hudLabel("sync","同步界面定义");
+                    panel(g,x,y,w,32,doc.accent);
+                    g.drawString(font,fit(font,label,w-45),x+7,y+6,doc.ink,false);
+                    int percent=syncComplete>0?100:Math.min(99,100*received/Math.max(1,total));
+                    String p=percent+"%";
+                    g.drawString(font,p,x+w-7-font.width(p),y+6,doc.accent,false);
+                    syncDisplayed=Motion.approach(syncDisplayed,syncComplete>0?1:Math.min(.99,received/(double)Math.max(1,total)),dt,90);
+                    segments(g,x+7,y+21,w-14,5,syncDisplayed,doc.accent,doc.line);
+                    y+=terminal?-37:37;
+                }
+            }
+        }
+        Iterator<Notice> it=queue.descendingIterator();
+        while(it.hasNext()) {
+            Notice n=it.next();
+            if(y<margin || y+32>height-margin) break;
+            double age=(now-n.start)/1_000_000.0;
+            double enter=Motion.ease(doc.hudMotion==0?1:age/doc.hudMotion);
+            double leave=Motion.ease(doc.hudMotion==0?0:Math.max(0,age-(n.duration-doc.hudMotion))/doc.hudMotion);
+            int w=Math.min(Math.max(122,Math.max(font.width(n.title),font.width(n.body))+40),Math.min(208,width-2*margin));
+            if(w<65) continue;
+            int x=width-margin-w+(int)Math.round((1-enter+leave)*(w+margin));
+            int color=n.kind.equals("friends")&&!n.online?doc.muted:doc.accent;
+            panel(g,x,y,w,32,color);
+            ItemStack icon=switch(n.kind) {
+                case "region" -> new ItemStack(Items.COMPASS);
+                case "mail" -> new ItemStack(Items.WRITABLE_BOOK);
+                default -> new ItemStack(Items.PLAYER_HEAD);
+            };
+            g.renderFakeItem(icon,x+7,y+7);
+            g.drawString(font,fit(font,n.title,w-35),x+29,y+5,color,false);
+            g.drawString(font,fit(font,n.body,w-35),x+29,y+17,doc.ink,false);
+            int remaining=(int)Math.round((w-4)*Motion.clamp(1-age/n.duration));
+            if(remaining>0)g.fill(x+2,y+30,x+2+remaining,y+31,color);
+            y+=terminal?-37:37;
+        }
+    }
+    private static void panel(GuiGraphics g,int x,int y,int w,int h,int accent) {
+        g.fill(x+2,y+2,x+w+2,y+h+2,0x40000000);
+        g.fill(x,y,x+w,y+h,doc.surface);
+        g.fill(x,y,x+w,y+1,doc.line);
+        g.fill(x,y,x+2,y+h,accent);
+        g.fill(x,y+h-1,x+w,y+h,doc.line);
+    }
+    static void segments(GuiGraphics g,int x,int y,int w,int h,double progress,int fill,int track) {
+        if(w<1 || h<1)return;
+        int count=Math.max(1,Math.min(20,w/4));
+        for(int i=0;i<count;i++) {
+            int l=x+i*w/count,r=x+(i+1)*w/count-1;
+            if(r<=l)r=l+1;
+            g.fill(l,y,r,y+h,track);
+            double amount=Motion.clamp(progress*count-i);
+            int active=(int)Math.round((r-l)*amount);
+            if(active>0)g.fill(l,y,l+active,y+h,fill);
+        }
+    }
+    private static String fit(Font f,String text,int width) {
+        if(width<=0)return "";
+        return f.width(text)<=width?text:f.plainSubstrByWidth(text,Math.max(0,width-f.width("…")))+"…";
+    }
+}

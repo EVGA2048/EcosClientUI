@@ -5,6 +5,9 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.ItemStack;
 import java.util.*;
 import static com.etherstories.ecosui.client.UiDocument.*;
 
@@ -15,6 +18,7 @@ public final class EcosUiScreen extends Screen {
     private List<UiDocument.Block> blocks;
     private final List<Zone> zones = new ArrayList<>();
     private final Map<String,Double> hover = new HashMap<>();
+    private final Map<String,ItemStack> icons = new HashMap<>();
     private final long opened = System.nanoTime();
     private long lastFrame=opened, pageChanged=opened, closing=0;
     private double scroll, targetScroll, navScroll, navTarget, dt;
@@ -46,7 +50,7 @@ public final class EcosUiScreen extends Screen {
         model=next; zones.clear();
         if(hover.size()>512) hover.clear();
     }
-    public void reloadDefinition() { doc=new UiDocument(UiCache.definition()); blocks=doc.blocks(pageId); hover.clear(); }
+    public void reloadDefinition() { doc=new UiDocument(UiCache.definition()); blocks=doc.blocks(pageId); hover.clear(); icons.clear(); }
     private int tabIndex(JsonObject data,String id) {
         int i=0;
         for(JsonElement e:array(data,"tabs")) {
@@ -56,7 +60,7 @@ public final class EcosUiScreen extends Screen {
         return i;
     }
     @Override public void render(GuiGraphics g,int mx,int my,float partial) {
-        try { renderDocument(g,mx,my,partial); }
+        try { renderDocument(g,mx,my,partial); EcosHud.render(g,font,width,height,true); }
         catch(RuntimeException ex) { UiClient.reportFailure(ex); }
     }
     private void renderDocument(GuiGraphics g,int mx,int my,float partial) {
@@ -78,13 +82,17 @@ public final class EcosUiScreen extends Screen {
         try {
         g.fill(x+2,y+3,right+2,bottom+3,0x33000000);
         g.fill(x,y,right,bottom,doc.surface);
+        g.fill(x,y,x+1,bottom,doc.line);
+        g.fill(right-1,y,right,bottom,doc.line);
         g.fill(x,y,right,y+2,doc.accent);
         int titleH=32, footerH=18;
         boolean rail=w>=360 && !"top".equals(doc.navigation);
         int railW=rail?Math.min(doc.railWidth,w/3):w;
         g.fill(x,y+2,right,y+titleH,doc.rail);
-        g.drawString(font,fit(doc.brand,Math.max(12,w/3)),x+10,y+8,doc.ink,false);
-        g.drawString(font,fit(doc.caption,Math.max(0,w-115)),x+10,y+20,doc.muted,false);
+        int brandX=x+10;
+        g.fill(brandX,y+8,brandX+2,y+26,doc.accent);
+        g.drawString(font,fit(doc.brand,Math.max(12,w/3)),brandX+7,y+8,doc.ink,false);
+        g.drawString(font,fit(doc.caption,Math.max(0,w-115)),brandX+7,y+20,doc.muted,false);
         int cw=Math.min(65,Math.max(28,font.width(doc.close)+22));
         int cx=right-cw-4,cy=y+5;
         Zone close=new Zone(cx,cy,cw,23,"$close","","close");
@@ -115,7 +123,15 @@ public final class EcosUiScreen extends Screen {
                 if(!path.isEmpty()) path.append(" / ");
                 path.append(string(e.getAsJsonObject(),"label",""));
             }
-            g.drawString(font,fit(path.toString(),Math.max(0,contentX+contentW-start)),start,sy+6,doc.muted,false);
+            String region=EcosHud.region();
+            int pathWidth=contentX+contentW-start;
+            if(!region.isBlank() && pathWidth>=180) {
+                String area=fit(" / "+region,pathWidth/2);
+                int regionX=contentX+contentW-font.width(area);
+                g.drawString(font,area,regionX,sy+6,doc.accent,false);
+                pathWidth=regionX-start-8;
+            }
+            g.drawString(font,fit(path.toString(),Math.max(0,pathWidth)),start,sy+6,doc.muted,false);
             g.fill(contentX,sy+22,contentX+contentW,sy+23,doc.line);
         }
         if(contentH>0) {
@@ -135,8 +151,18 @@ public final class EcosUiScreen extends Screen {
         } else maxScroll=0;
         g.fill(x,bottom-footerH,right,bottom,doc.rail);
         g.fill(x,bottom-footerH,right,bottom-footerH+1,doc.line);
-        g.drawString(font,fit(doc.brand+" / "+string(model,"title",""),w-62),x+8,bottom-12,doc.muted,false);
-        g.drawString(font,"ESC",right-26,bottom-12,doc.muted,false);
+        int ping=EcosHud.ping();
+        String signal=ping<0?"":ping+" ms";
+        int reserved=signal.isEmpty()?42:font.width(signal)+66;
+        g.drawString(font,fit(doc.brand+" / "+string(model,"title",""),w-reserved),x+8,bottom-12,doc.muted,false);
+        if(!signal.isEmpty() && w>=150) {
+            int sx=right-46-font.width(signal)-15;
+            int bars=ping<50?4:ping<120?3:ping<250?2:1;
+            for(int i=0;i<4;i++)g.fill(sx+i*3,bottom-4-(i+1)*2,sx+i*3+2,bottom-4,i<bars?doc.accent:doc.line);
+            g.drawString(font,signal,sx+15,bottom-12,doc.muted,false);
+        }
+        g.drawString(font,"ESC",right-34,bottom-12,doc.muted,false);
+        if(doc.cornerMark) for(int i=0;i<10;i++)g.fill(right-10+i,bottom-1-i,right,bottom-i,doc.accent);
         super.render(g,mx,my,partial);
         } finally { g.disableScissor(); }
         if(show<0.85 || closing!=0) zones.clear();
@@ -220,9 +246,16 @@ public final class EcosUiScreen extends Screen {
                             drawZone(g,z,mx,my,false);
                             g.fill(bx,by+cellH-1,bx+cellW,by+cellH,doc.line);
                             if(launcher) {
-                                g.fill(bx+8,by+8,bx+19,by+10,doc.accent);
-                                g.fill(bx+8,by+11,bx+10,by+19,doc.accent);
-                                g.drawString(font,fit(string(b,"label",""),cellW-22),bx+8,by+23,doc.ink,false);
+                                ItemStack icon=icons.computeIfAbsent(action,key->{
+                                    ResourceLocation id=ResourceLocation.tryParse(doc.icon(key));
+                                    return id!=null && BuiltInRegistries.ITEM.containsKey(id)?new ItemStack(BuiltInRegistries.ITEM.get(id)):ItemStack.EMPTY;
+                                });
+                                if(!icon.isEmpty()) g.renderFakeItem(icon,bx+8,by+5);
+                                else {
+                                    g.fill(bx+8,by+8,bx+19,by+10,doc.accent);
+                                    g.fill(bx+8,by+11,bx+10,by+19,doc.accent);
+                                }
+                                g.drawString(font,fit(string(b,"label",""),cellW-22),bx+8,by+24,doc.ink,false);
                                 g.drawString(font,fit(string(b,"hint",""),cellW-16),bx+8,by+37,doc.muted,false);
                                 if(cellW>=26) g.drawString(font,">",bx+cellW-12,by+8,doc.accent,false);
                             } else {
@@ -313,6 +346,7 @@ public final class EcosUiScreen extends Screen {
     }
     private String navLabel(JsonObject tab) {
         int count=integer(tab,"count",0,0,9999);
+        if("inbox".equals(string(tab,"id","")) && EcosHud.unread()>=0) count=EcosHud.unread();
         return string(tab,"label","")+(count>0?" "+(count>99?"99+":count):"");
     }
     @Override public void onClose() { if(closing==0) { closing=System.nanoTime(); zones.clear(); } }

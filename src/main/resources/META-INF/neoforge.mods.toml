@@ -5,7 +5,7 @@ issueTrackerURL="https://github.com/EVGA2048/EcosClientUI"
 
 [[mods]]
 modId="ecos_ui"
-version="0.3.0"
+version="0.4.0"
 displayName="ECOS Client UI"
 description='''
 ECOS 服务端插件的可选客户端界面。没装这个模组也能正常进服，终端会使用服务端插件自带的箱子界面。

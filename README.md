@@ -1,4 +1,4 @@
-# ECOS Client UI · 0.3.0
+# ECOS Client UI · 0.4.0
 
 ES² 9.5.0 / Loose Screw — 客户端声明式终端运行时。NeoForge 1.21.1 / Java 21。
 
@@ -71,7 +71,7 @@ HELLO / DEF_BEGIN / DEF_CHUNK / DEF_END / SCREEN / ACTION / CLOSE / FAILED 沿�
 ```bash
 ./gradlew build
 # 已下载依赖时可加 --offline
-# build/libs/ecos-ui-0.3.0.jar
+# build/libs/ecos-ui-0.4.0.jar
 ./gradlew uiSmoke -PuiDefinition=../ES2UniPlugin/src/main/resources/ui.json
 ```
 
@@ -84,11 +84,11 @@ uiSmoke 验证文档解析、动作分组、参数范围、动画端点与帧率
 
 ## Scope
 
-0.3.0 是系统层级重制预览：原生 Minecraft 渲染的受限声明式 UI，而非 Chromium / HTML / CSS / JS 引擎。
+0.4.0 是系统层级重制预览：原生 Minecraft 渲染的受限声明式 UI，而非 Chromium / HTML / CSS / JS 引擎。
 现有原版 GUI 动作继续打开服务端箱子 GUI；富文本表单、图标、数据图表、完整自由嵌套布局暂未实现。
 已支持的文档属性和业务数据无需频繁更新模组；新增运行时组件或协议能力时才需要客户端更新。
 
-## Navigation shell (0.3.0)
+## Navigation shell (0.4.0)
 
 服务端 SCREEN 可选字段：trail（有序 id/label 对象）、root（当前全局入口 ID）、
 back（是否显示返回按钮）、tabs[].count（未读数）。客户端不认识具体业务路由。
@@ -96,3 +96,15 @@ back（是否显示返回按钮）、tabs[].count（未读数）。客户端不�
 返回时恢复本地滚动位置，进入时按方向过渡；兼容无 trail 的旧 SCREEN。
 应用启动器由 actions/style=launcher 描述，不在客户端硬编码任何应用。
 全局首页 / 收件箱 / 账户及各应用入口由服务端定义。
+
+## Etharia / native HUD
+
+0.4.0 使用 Minecraft 原生 Font 与 item renderer；不附带字体或外部材质。
+ui.json 的 icons 可指定 launcher 的物品注册 ID，未知 ID 使用几何标记。
+HUD 独立于 ECOS Screen：地区、好友状态、新邮件、定义同步均为短时提示；
+F1 和其他原版 GUI 隐藏游戏 HUD，ECOS 窗口中提示靠右下方。
+通知最多显示 hud.maxVisible 个（默认 3），滑入/退出采用单调时钟。
+地区和邮件状态按服务器每 20 tick 的快照更新，好友通知由服务器事件触发。
+同步百分比依据已收分块，100% 只在 SHA 校验与解析成功后显示，不制造等待。
+终端页脚显示真实服务器 ping 与分段延迟指示，收件箱未读数动态更新。
+服务端可通过 /ecos uireload 修改 hud 开关、时间、文案与图标；握手仍为协议 1。
