@@ -14,7 +14,7 @@ final class UiDocument {
     final int accent, surface, rail, ink, muted, line, hover, backdrop;
     final int maxWidth, maxHeight, railWidth, gap, openMs, pageMs, hoverMs, scrollMs, closeMs;
     final String brand, caption, close, back, empty, navigation;
-    final boolean hudEnabled, cornerMark;
+    final boolean hudEnabled, cornerMark, sequenceOpen;
     final int hudDuration, regionDuration, hudMotion, hudMax, hudMargin;
     private final JsonObject root, hud;
 
@@ -49,7 +49,8 @@ final class UiDocument {
         close = string(l,"close","关闭");
         back = string(l,"back","返回");
         empty = string(l,"empty","暂无内容");
-        openMs = integer(m,"open",240,0,800);
+        openMs = integer(m,"open",340,0,800);
+        sequenceOpen = !"simple".equals(string(m,"openStyle","sequence"));
         closeMs = integer(m,"close",150,0,600);
         pageMs = integer(m,"page",180,0,800);
         hoverMs = integer(m,"hover",100,0,500);

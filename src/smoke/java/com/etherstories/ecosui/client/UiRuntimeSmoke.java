@@ -23,6 +23,15 @@ public final class UiRuntimeSmoke {
         check(Motion.progress(0,100_000_000,200)==0.5,"progress");
         check(Motion.progress(0,0,0)==1,"disabled motion");
         check(Motion.ease(0)==0 && Motion.ease(1)==1,"easing endpoints");
+        check(Motion.window(0,true).frame()==0 && Motion.window(0,true).content()==0,"opening start");
+        check(Motion.window(.12,true).line()>0 && Motion.window(.12,true).frame()==0,"datum line");
+        check(Motion.window(.3,true).frame()>0 && Motion.window(.3,true).content()==0,"frame before content");
+        check(Motion.window(1,true).content()==1 && Motion.window(1,true).frame()==1,"opening end");
+        for(int i=0;i<100;i++) {
+            var a=Motion.window(i/100.0,true); var b=Motion.window((i+1)/100.0,true);
+            check(a.frame()<=b.frame() && a.content()<=b.content() && a.line()<=b.line(),"monotonic window timeline");
+        }
+        check(fallback.sequenceOpen && fallback.openMs==340,"opening defaults");
         double split=Motion.approach(Motion.approach(0,100,8,100),100,8,100);
         check(Math.abs(split-Motion.approach(0,100,16,100))<1e-8,"frame rate independence");
         if(args.length>0) {

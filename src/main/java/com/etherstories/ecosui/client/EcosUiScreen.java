@@ -19,8 +19,9 @@ public final class EcosUiScreen extends Screen {
     private final List<Zone> zones = new ArrayList<>();
     private final Map<String,Double> hover = new HashMap<>();
     private final Map<String,ItemStack> icons = new HashMap<>();
-    private final long opened = System.nanoTime();
-    private long lastFrame=opened, pageChanged=opened, closing=0;
+    private long opened, lastFrame, pageChanged, closing;
+    private double closeFrom=1;
+    private boolean inputReady;
     private double scroll, targetScroll, navScroll, navTarget, dt;
     private int maxScroll, navMax, contentX, contentY, contentW, contentH, navX, navY, navW, navH;
     private String pageId;
@@ -65,26 +66,47 @@ public final class EcosUiScreen extends Screen {
     }
     private void renderDocument(GuiGraphics g,int mx,int my,float partial) {
         long now=System.nanoTime();
+        if(opened==0) { opened=now; lastFrame=now; pageChanged=now; }
         dt=Math.min(100,Math.max(0,(now-lastFrame)/1_000_000.0)); lastFrame=now;
-        double entrance=Motion.ease(Motion.progress(opened,now,doc.openMs));
-        double exit=closing==0?0:Motion.ease(Motion.progress(closing,now,doc.closeMs));
+        double progress=Motion.progress(opened,now,doc.openMs);
+        double exit=closing==0?0:Motion.progress(closing,now,doc.closeMs);
         if(exit>=1) { finishClose(); return; }
-        double show=entrance*(1-exit);
+        double timeline=closing==0?progress:closeFrom*(1-exit);
+        Motion.WindowFrame animation=Motion.window(timeline,doc.sequenceOpen);
+        inputReady=closing==0 && progress>=1;
+        double show=animation.backdrop();
         zones.clear();
         if(width<20 || height<20) return;
         g.fill(0,0,width,height,((int)(show*132)<<24)|(doc.backdrop&0xffffff));
         int w=Math.min(doc.maxWidth,Math.max(1,width-24));
         int h=Math.min(doc.maxHeight,Math.max(1,height-24));
-        int x=(width-w)/2, y=(height-h)/2+(int)Math.round((1-show)*12);
+        int x=(width-w)/2, y=(height-h)/2;
         int right=x+w,bottom=y+h;
-        int reveal=Math.max(1,(int)Math.round(h*(0.78+0.22*show)));
-        g.enableScissor(Math.max(0,x),Math.max(0,y),Math.min(width,right+3),Math.min(height,y+reveal+3));
+        // A cobalt datum line establishes the window, then the frame unfolds around it.
+        int centerY=y+h/2;
+        int lineW=(int)Math.round(w*animation.line());
+        if(animation.frame()<.02) {
+            if(lineW>0)g.fill(x+(w-lineW)/2,centerY,x+(w+lineW)/2,centerY+2,doc.accent);
+            return;
+        }
+        int reveal=Math.max(2,(int)Math.round(h*animation.frame()));
+        int top=centerY-reveal/2, bottomClip=top+reveal;
+        g.enableScissor(x,Math.max(0,top),Math.min(width,right+3),Math.min(height,bottomClip+3));
         try {
         g.fill(x+2,y+3,right+2,bottom+3,0x33000000);
         g.fill(x,y,right,bottom,doc.surface);
         g.fill(x,y,x+1,bottom,doc.line);
         g.fill(right-1,y,right,bottom,doc.line);
         g.fill(x,y,right,y+2,doc.accent);
+        if(animation.frame()<1) {
+            g.fill(x,top,right,top+1,doc.accent);
+            g.fill(x,bottomClip-1,right,bottomClip,doc.line);
+        }
+        // The shell and content wipe in from their final coordinates. No font scaling.
+        int contentReveal=(int)Math.round(h*animation.content());
+        if(contentReveal<=0) return;
+        g.enableScissor(x,y,right,Math.min(bottom,y+contentReveal));
+        try {
         int titleH=32, footerH=18;
         boolean rail=w>=360 && !"top".equals(doc.navigation);
         int railW=rail?Math.min(doc.railWidth,w/3):w;
@@ -139,7 +161,7 @@ public final class EcosUiScreen extends Screen {
             maxScroll=Math.max(0,total-contentH);
             targetScroll=Math.max(0,Math.min(maxScroll,targetScroll));
             scroll=Math.max(0,Math.min(maxScroll,Motion.approach(scroll,targetScroll,dt,doc.scrollMs)));
-            int offset=(int)Math.round((1-Motion.ease(Motion.progress(pageChanged,now,doc.pageMs)))*14*pageDirection);
+            int offset=pageChanged==opened?0:(int)Math.round((1-Motion.ease(Motion.progress(pageChanged,now,doc.pageMs)))*14*pageDirection);
             g.enableScissor(contentX,contentY,contentX+contentW,contentY+contentH);
             try { layout(g,contentX+offset,contentY-(int)Math.round(scroll),contentW,mx,my,true); }
             finally { g.disableScissor(); }
@@ -165,7 +187,7 @@ public final class EcosUiScreen extends Screen {
         if(doc.cornerMark) for(int i=0;i<10;i++)g.fill(right-10+i,bottom-1-i,right,bottom-i,doc.accent);
         super.render(g,mx,my,partial);
         } finally { g.disableScissor(); }
-        if(show<0.85 || closing!=0) zones.clear();
+        } finally { g.disableScissor(); if(!inputReady) zones.clear(); }
     }
     private void drawNav(GuiGraphics g,int mx,int my,boolean rail) {
         if(navW<=0 || navH<=0) return;
@@ -303,7 +325,7 @@ public final class EcosUiScreen extends Screen {
         if(r>l && b>t) zones.add(new Zone(l,t,r-l,b-t,z.action,z.raw,z.key));
     }
     @Override public boolean mouseClicked(double x,double y,int button) {
-        if(closing!=0) return false;
+        if(!inputReady || closing!=0) return false;
         if(button==3 && canBack()) { UiClient.sendAction("nav.back",""); return true; }
         if(button!=0) return false;
         keyboard=false;
@@ -314,12 +336,12 @@ public final class EcosUiScreen extends Screen {
         return super.mouseClicked(x,y,button);
     }
     private void activate(Zone z) {
-        if(closing!=0) return;
+        if(!inputReady || closing!=0) return;
         if(z.action.equals("$close") || z.action.equals("close")) onClose();
         else if(!z.action.isBlank() && !z.action.equals("tab:"+pageId)) UiClient.sendAction(z.action,z.raw);
     }
     @Override public boolean mouseScrolled(double x,double y,double sx,double sy) {
-        if(closing!=0) return false;
+        if(!inputReady || closing!=0) return false;
         if(inside(x,y,navX,navY,navW,navH)) navTarget=Math.max(0,Math.min(navMax,navTarget-(sy!=0?sy:sx)*30));
         else if(inside(x,y,contentX,contentY,contentW,contentH)) targetScroll=Math.max(0,Math.min(maxScroll,targetScroll-sy*38));
         else return false;
@@ -327,6 +349,7 @@ public final class EcosUiScreen extends Screen {
     }
     @Override public boolean keyPressed(int key,int scan,int mods) {
         if(closing!=0) return true;
+        if(!inputReady) { if(key==256) onClose(); return true; }
         if(key==263 && (mods&4)!=0 && canBack()) { UiClient.sendAction("nav.back",""); return true; }
         if(key==258 && !zones.isEmpty()) {
             int current=-1;
@@ -349,7 +372,13 @@ public final class EcosUiScreen extends Screen {
         if("inbox".equals(string(tab,"id","")) && EcosHud.unread()>=0) count=EcosHud.unread();
         return string(tab,"label","")+(count>0?" "+(count>99?"99+":count):"");
     }
-    @Override public void onClose() { if(closing==0) { closing=System.nanoTime(); zones.clear(); } }
+    @Override public void onClose() {
+        if(closing!=0) return;
+        closing=System.nanoTime();
+        closeFrom=opened==0?0:Motion.progress(opened,closing,doc.openMs);
+        inputReady=false; zones.clear();
+        if(closeFrom==0 || doc.closeMs==0) finishClose();
+    }
     private void finishClose() { UiClient.sendAction("close",""); super.onClose(); }
     @Override public boolean isPauseScreen() { return false; }
     private String fit(String s,int w) { if(w<=0)return ""; return font.width(s)<=w?s:font.plainSubstrByWidth(s,Math.max(0,w-font.width("…")))+"…"; }
