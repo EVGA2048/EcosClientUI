@@ -112,3 +112,7 @@ F1 和其他原版 GUI 隐藏游戏 HUD，ECOS 窗口中提示靠右下方。
 ## Terminal opening (0.4.1)
 
 motion.openStyle=sequence（默认）：钴蓝基准线从中心横向延伸，窗口上下展开，原生字体和内容由上至下显现。关闭反向播放；ESC 可中途取消，动画期间屏蔽业务点击，数据刷新不重播。计时从首次渲染开始，独立于 Tick；motion.open / close 控制时长，0 禁用，simple 为简化模式。
+
+## Personal workspace / 0.5.0
+
+Home is no longer an application grid. The native inventory player model follows the cursor gently, with the player's actual skin/equipment and health meter. Profile fields are sent by the server. At narrow GUI scales the two columns stack; the workspace and bookmarks scroll independently. Left bookmarks extend outward when selected, retract on selection change, and remain selected inside child pages. shell.bookmarkPull and motion.bookmark control the travel distance and animation; workspace.modelWidth/modelHeight/followMouse/fields control the home layout. Existing server routes remain authoritative.

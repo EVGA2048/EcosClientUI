@@ -36,9 +36,10 @@ public final class UiRuntimeSmoke {
         check(Math.abs(split-Motion.approach(0,100,16,100))<1e-8,"frame rate independence");
         if(args.length>0) {
             UiDocument server=new UiDocument(JsonParser.parseString(Files.readString(Path.of(args[0]))).getAsJsonObject());
+            check(server.navigation.equals("bookmarks") && server.bookmarkPull==9 && server.profileFields.size()==8,"workspace config");
             check(server.hudEnabled && server.hudKind("region") && server.hudMax==3,"HUD config");
             check(server.icon("app:navigation-app").equals("minecraft:compass"),"native item icon");
-            check(server.blocks("home-screen").stream().anyMatch(b->b.type().equals("actions") && b.style().equals("launcher")),"server document");
+            check(server.blocks("home-screen").stream().anyMatch(b->b.type().equals("workspace")),"server document");
         }
         System.out.println("ECOS document / motion smoke checks passed");
     }

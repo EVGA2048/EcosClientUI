@@ -3,6 +3,8 @@ package com.etherstories.ecosui.client;
 import com.google.gson.*;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.resources.ResourceLocation;
@@ -19,6 +21,10 @@ public final class EcosUiScreen extends Screen {
     private final List<Zone> zones = new ArrayList<>();
     private final Map<String,Double> hover = new HashMap<>();
     private final Map<String,ItemStack> icons = new HashMap<>();
+    private final Map<String,Double> bookmarkOffsets = new HashMap<>();
+    private boolean bookmarks;
+    private String previousBookmarkRoot="";
+    private double avatarYaw,avatarPitch;
     private long opened, lastFrame, pageChanged, closing;
     private double closeFrom=1;
     private boolean inputReady;
@@ -51,7 +57,7 @@ public final class EcosUiScreen extends Screen {
         model=next; zones.clear();
         if(hover.size()>512) hover.clear();
     }
-    public void reloadDefinition() { doc=new UiDocument(UiCache.definition()); blocks=doc.blocks(pageId); hover.clear(); icons.clear(); }
+    public void reloadDefinition() { doc=new UiDocument(UiCache.definition()); blocks=doc.blocks(pageId); hover.clear(); icons.clear(); bookmarkOffsets.clear(); }
     private int tabIndex(JsonObject data,String id) {
         int i=0;
         for(JsonElement e:array(data,"tabs")) {
@@ -93,11 +99,13 @@ public final class EcosUiScreen extends Screen {
         int top=centerY-reveal/2, bottomClip=top+reveal;
         g.enableScissor(x,Math.max(0,top),Math.min(width,right+3),Math.min(height,bottomClip+3));
         try {
-        g.fill(x+2,y+3,right+2,bottom+3,0x33000000);
-        g.fill(x,y,right,bottom,doc.surface);
-        g.fill(x,y,x+1,bottom,doc.line);
+        bookmarks="bookmarks".equals(doc.navigation) && w>=160;
+        int paneX=bookmarks?x+Math.min(doc.railWidth,Math.max(48,w/3)):x;
+        g.fill(paneX+2,y+3,right+2,bottom+3,0x33000000);
+        g.fill(paneX,y,right,bottom,doc.surface);
+        g.fill(paneX,y,paneX+1,bottom,doc.line);
         g.fill(right-1,y,right,bottom,doc.line);
-        g.fill(x,y,right,y+2,doc.accent);
+        g.fill(paneX,y,right,y+2,doc.accent);
         if(animation.frame()<1) {
             g.fill(x,top,right,top+1,doc.accent);
             g.fill(x,bottomClip-1,right,bottomClip,doc.line);
@@ -108,13 +116,13 @@ public final class EcosUiScreen extends Screen {
         g.enableScissor(x,y,right,Math.min(bottom,y+contentReveal));
         try {
         int titleH=32, footerH=18;
-        boolean rail=w>=360 && !"top".equals(doc.navigation);
-        int railW=rail?Math.min(doc.railWidth,w/3):w;
-        g.fill(x,y+2,right,y+titleH,doc.rail);
-        int brandX=x+10;
+        boolean rail=bookmarks || (w>=360 && !"top".equals(doc.navigation));
+        int railW=rail?Math.min(doc.railWidth,Math.max(48,w/3)):w;
+        g.fill(paneX,y+2,right,y+titleH,doc.rail);
+        int brandX=paneX+10;
         g.fill(brandX,y+8,brandX+2,y+26,doc.accent);
-        g.drawString(font,fit(doc.brand,Math.max(12,w/3)),brandX+7,y+8,doc.ink,false);
-        g.drawString(font,fit(doc.caption,Math.max(0,w-115)),brandX+7,y+20,doc.muted,false);
+        g.drawString(font,fit(doc.brand,Math.max(12,(right-paneX)/3)),brandX+7,y+8,doc.ink,false);
+        g.drawString(font,fit(doc.caption,Math.max(0,right-paneX-100)),brandX+7,y+20,doc.muted,false);
         int cw=Math.min(65,Math.max(28,font.width(doc.close)+22));
         int cx=right-cw-4,cy=y+5;
         Zone close=new Zone(cx,cy,cw,23,"$close","","close");
@@ -125,7 +133,7 @@ public final class EcosUiScreen extends Screen {
         navX=x; navY=bodyTop; navW=railW; navH=rail?bodyBottom-bodyTop:Math.min(29,bodyBottom-bodyTop);
         contentX=rail?x+railW+doc.gap:x+doc.gap;
         int workspaceTop=rail?bodyTop:bodyTop+navH;
-        boolean breadcrumb=model.has("trail");
+        boolean breadcrumb=model.has("trail") && (!bookmarks || canBack());
         contentY=workspaceTop+doc.gap+(breadcrumb?22:0);
         contentW=Math.max(1,right-contentX-doc.gap);
         contentH=Math.max(0,bodyBottom-contentY-doc.gap/2);
@@ -171,12 +179,12 @@ public final class EcosUiScreen extends Screen {
                 g.fill(right-4,by,right-2,by+bar,doc.accent);
             }
         } else maxScroll=0;
-        g.fill(x,bottom-footerH,right,bottom,doc.rail);
-        g.fill(x,bottom-footerH,right,bottom-footerH+1,doc.line);
+        g.fill(paneX,bottom-footerH,right,bottom,doc.rail);
+        g.fill(paneX,bottom-footerH,right,bottom-footerH+1,doc.line);
         int ping=EcosHud.ping();
         String signal=ping<0?"":ping+" ms";
         int reserved=signal.isEmpty()?42:font.width(signal)+66;
-        g.drawString(font,fit(doc.brand+" / "+string(model,"title",""),w-reserved),x+8,bottom-12,doc.muted,false);
+        g.drawString(font,fit(doc.brand+" / "+string(model,"title",""),right-paneX-reserved),paneX+8,bottom-12,doc.muted,false);
         if(!signal.isEmpty() && w>=150) {
             int sx=right-46-font.width(signal)-15;
             int bars=ping<50?4:ping<120?3:ping<250?2:1;
@@ -191,6 +199,7 @@ public final class EcosUiScreen extends Screen {
     }
     private void drawNav(GuiGraphics g,int mx,int my,boolean rail) {
         if(navW<=0 || navH<=0) return;
+        if(bookmarks) { drawBookmarks(g,mx,my); return; }
         g.fill(navX,navY,navX+navW,navY+navH,doc.rail);
         JsonArray tabs=array(model,"tabs");
         int total=0;
@@ -221,6 +230,115 @@ public final class EcosUiScreen extends Screen {
             }
         } finally { g.disableScissor(); }
     }
+    private void drawBookmarks(GuiGraphics g,int mx,int my) {
+        JsonArray tabs=array(model,"tabs");
+        int step=24, tabH=21, pull=Math.min(doc.bookmarkPull,Math.max(0,navW/4));
+        navMax=Math.max(0,tabs.size()*step-navH);
+        String root=string(model,"root",pageId);
+        if(!root.equals(previousBookmarkRoot)) {
+            int index=tabIndex(model,root);
+            if(index*step<navTarget) navTarget=index*step;
+            else if((index+1)*step>navTarget+navH)navTarget=(index+1)*step-navH;
+            previousBookmarkRoot=root;
+        }
+        navTarget=Math.max(0,Math.min(navMax,navTarget));
+        navScroll=Motion.approach(navScroll,navTarget,dt,doc.scrollMs);
+        int y=navY-(int)Math.round(navScroll),edge=navX+navW;
+        g.enableScissor(navX,navY,edge,navY+navH);
+        try {
+            for(JsonElement e:tabs) {
+                if(!e.isJsonObject())continue;
+                JsonObject t=e.getAsJsonObject();
+                String id=string(t,"id",""),label=navLabel(t);
+                boolean active=id.equals(root);
+                double shift=Motion.approach(bookmarkOffsets.getOrDefault(id,0.0),active?1:0,dt,doc.bookmarkMs);
+                bookmarkOffsets.put(id,shift);
+                int left=navX+pull-(int)Math.round(pull*shift);
+                Zone z=new Zone(left,y,edge-left,tabH,"tab:"+id,"","tab:"+id);
+                if(z.intersects(navX,navY,navW,navH)) {
+                    int bg=active?doc.surface:doc.rail;
+                    boolean over=inputReady && z.contains(mx,my) && inside(mx,my,navX,navY,navW,navH);
+                    double hoverT=Motion.approach(hover.getOrDefault(z.key,0.0),over?1:0,dt,doc.hoverMs);
+                    hover.put(z.key,hoverT);
+                    g.fill(left+1,y+1,edge,y+tabH+1,0x33000000);
+                    g.fill(left,y+2,edge,y+tabH-2,Motion.mix(bg,doc.hover,hoverT));
+                    g.fill(left+2,y,edge,y+2,bg);
+                    g.fill(left+2,y+tabH-2,edge,y+tabH,bg);
+                    g.fill(left+2,y,edge,y+1,doc.line);
+                    g.fill(left+2,y+tabH-1,edge,y+tabH,doc.line);
+                    g.fill(left,y+3,left+2,y+tabH-3,active?doc.accent:doc.line);
+                    g.drawString(font,fit(label,edge-left-12),left+7,y+7,active?doc.accent:doc.ink,false);
+                    if(keyboard && focused.equals(z.key))g.fill(left+3,y+tabH-2,edge-2,y+tabH-1,doc.accent);
+                    addClipped(z,navX,navY,navW,navH);
+                }
+                y+=step;
+            }
+        } finally { g.disableScissor(); }
+    }
+
+    private int workspace(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
+        JsonObject profile=object(model,"profile");
+        List<JsonObject> rows=new ArrayList<>();
+        for(JsonElement e:array(profile,"fields")) if(e.isJsonObject()) rows.add(e.getAsJsonObject());
+        if(!doc.profileFields.isEmpty()) {
+            List<JsonObject> ordered=new ArrayList<>();
+            for(String id:doc.profileFields) for(JsonObject row:rows)
+                if(id.equals(string(row,"id",""))) ordered.add(row);
+            rows=ordered;
+        }
+        boolean sideBySide=w>=180;
+        int modelW=sideBySide?Math.min(doc.modelWidth,w/3):w;
+        int modelH=doc.modelHeight;
+        int infoX=sideBySide?x+modelW+12:x;
+        int infoW=Math.max(1,x+w-infoX);
+        int infoY=sideBySide?y:y+modelH+12;
+        int rowY=infoY+36;
+        String name=string(profile,"name",string(model,"subtitle",""));
+        String signature=string(profile,"signature","");
+        if(draw) {
+            g.fill(x,y,x+modelW,y+modelH,doc.rail);
+            g.fill(x,y,x+modelW,y+1,doc.line);
+            g.fill(x,y+modelH-1,x+modelW,y+modelH,doc.line);
+            g.fill(x+5,y+5,x+17,y+6,doc.accent);
+            var player=Minecraft.getInstance().player;
+            if(player!=null && modelW>=30 && y+modelH>contentY && y<contentY+contentH) {
+                int l=x+5,t=y+9,r=x+modelW-5,b=y+modelH-9;
+                int scale=Math.max(8,Math.min((b-t)/3,(r-l)/2));
+                double targetYaw=doc.followMouse?Math.max(-.45,Math.min(.45,((l+r)/2.0-mx)/100)):0;
+                double targetPitch=doc.followMouse?Math.max(-.25,Math.min(.25,((t+b)/2.0-my)/140)):0;
+                avatarYaw=Motion.approach(avatarYaw,targetYaw,dt,160);
+                avatarPitch=Motion.approach(avatarPitch,targetPitch,dt,160);
+                InventoryScreen.renderEntityInInventoryFollowsAngle(g,l,t,r,b,scale,0.0625f,(float)avatarYaw,(float)avatarPitch,player);
+            }
+            if(player!=null) {
+                EcosHud.segments(g,x+5,y+modelH-6,Math.max(1,modelW-10),3,
+                        player.getHealth()/Math.max(1,player.getMaxHealth()),doc.accent,doc.line);
+            }
+            g.drawString(font,fit(string(model,"title",""),infoW),infoX,infoY,doc.muted,false);
+            g.pose().pushPose();
+            try {
+                g.pose().translate(infoX,infoY+13,0);g.pose().scale(1.5f,1.5f,1);
+                g.drawString(font,fit(name,(int)(infoW/1.5)),0,0,doc.ink,false);
+            } finally {g.pose().popPose();}
+            if(!signature.isBlank())g.drawString(font,fit(signature,infoW),infoX,infoY+29,doc.muted,false);
+        }
+        for(JsonObject row:rows) {
+            String id=string(row,"id",""),label=string(row,"label",""),value=string(row,"value","");
+            if("mail".equals(id)&&EcosHud.unread()>=0)value=Integer.toString(EcosHud.unread());
+            if("ping".equals(id)&&EcosHud.ping()>=0)value=EcosHud.ping()+" ms";
+            if("region".equals(id)&&!EcosHud.region().isBlank())value=EcosHud.region();
+            if(draw) {
+                g.fill(infoX,rowY,infoX+infoW,rowY+1,doc.line);
+                int labelWidth=Math.min(infoW/2,font.width(label)+8);
+                g.drawString(font,fit(label,labelWidth),infoX,rowY+5,doc.muted,false);
+                String v=fit(value,Math.max(0,infoW-labelWidth-5));
+                g.drawString(font,v,infoX+infoW-font.width(v),rowY+5,doc.ink,false);
+            }
+            rowY+=15;
+        }
+        return Math.max(y+modelH,rowY)-y+8;
+    }
+
     private int layout(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
         int cursor=y;
         for(UiDocument.Block block:blocks) {
@@ -229,6 +347,7 @@ public final class EcosUiScreen extends Screen {
                 cursor+=14;
             }
             switch(block.type()) {
+                case "workspace" -> cursor+=workspace(g,x,cursor,w,mx,my,draw);
                 case "heading" -> {
                     String title=string(model,"title","ECOS"),sub=string(model,"subtitle","");
                     if(draw) {

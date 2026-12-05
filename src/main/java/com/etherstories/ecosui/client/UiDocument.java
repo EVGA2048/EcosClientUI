@@ -17,12 +17,22 @@ final class UiDocument {
     final boolean hudEnabled, cornerMark, sequenceOpen;
     final int hudDuration, regionDuration, hudMotion, hudMax, hudMargin;
     private final JsonObject root, hud;
+    final int bookmarkPull, bookmarkMs, modelWidth, modelHeight;
+    final boolean followMouse;
+    final List<String> profileFields;
 
     UiDocument(JsonObject root) {
         this.root = root == null ? new JsonObject() : root;
         JsonObject t = object(this.root, "theme"), w = object(this.root, "window");
         JsonObject m = object(this.root, "motion"), l = object(this.root, "labels");
         JsonObject shell = object(this.root, "shell");
+        JsonObject workspace=object(this.root,"workspace");
+        bookmarkPull=integer(shell,"bookmarkPull",9,0,18);
+        bookmarkMs=integer(m,"bookmark",160,0,500);
+        modelWidth=integer(workspace,"modelWidth",108,64,180);
+        modelHeight=integer(workspace,"modelHeight",112,72,180);
+        followMouse=flag(workspace,"followMouse",true);
+        profileFields=strings(workspace,"fields");
         hud=object(this.root,"hud");
         hudEnabled=flag(hud,"enabled",true);
         cornerMark=flag(shell,"cornerMark",true);
@@ -65,7 +75,7 @@ final class UiDocument {
             if (!item.isJsonObject() || out.size() >= 24) continue;
             JsonObject b = item.getAsJsonObject();
             String type = string(b,"type","");
-            if (!List.of("heading","text","actions","divider","label","space").contains(type)) continue;
+            if (!List.of("heading","text","actions","divider","label","space","workspace").contains(type)) continue;
             out.add(new Block(type,string(b,"label",""),integer(b,"columns",2,1,4),integer(b,"size",8,0,40), string(b,"style","list"), strings(b,"include"), strings(b,"exclude")));
         }
         if (out.isEmpty()) {

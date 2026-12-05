@@ -84,6 +84,7 @@ public final class UiClient {
         o.addProperty("uiVersion", UiCache.version());
         o.addProperty("mod", EcosUi.VERSION);
         o.addProperty("hud", true);
+        o.addProperty("workspace", true);
         send(o);
         LOG.info("ECOS UI HELLO sent, cached uiVersion={}", UiCache.version());
     }
