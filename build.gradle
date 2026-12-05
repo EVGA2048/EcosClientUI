@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.107'
 }
 
-version = '0.1.0'
+version = '0.2.0'
 group = 'com.etherstories'
 
 base {
@@ -20,3 +20,17 @@ neoForge {
         }
     }
 }
+
+sourceSets {
+    smoke {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('uiSmoke', JavaExec) {
+    dependsOn smokeClasses
+    classpath = sourceSets.smoke.runtimeClasspath
+    mainClass = 'com.etherstories.ecosui.client.UiRuntimeSmoke'
+    if (project.hasProperty('uiDefinition')) args project.property('uiDefinition')
+}
+tasks.named('check') { dependsOn uiSmoke }

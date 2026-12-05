@@ -41,7 +41,10 @@ public final class UiCache {
         root.add("definition", definition);
         try {
             Files.createDirectories(FILE.getParent());
-            Files.writeString(FILE, GSON.toJson(root), StandardCharsets.UTF_8);
+            Path temp = FILE.resolveSibling(FILE.getFileName() + ".tmp");
+            Files.writeString(temp, GSON.toJson(root), StandardCharsets.UTF_8);
+            try { Files.move(temp, FILE, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+            catch (java.nio.file.AtomicMoveNotSupportedException ex) { Files.move(temp, FILE, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
         } catch (Throwable ignored) {
         }
     }

@@ -12,7 +12,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 public final class UiNet {
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(String.valueOf(EcosUi.PROTOCOL));
+        PayloadRegistrar registrar = event.registrar(String.valueOf(EcosUi.PROTOCOL)).optional();
         // 同一个 TYPE 只能注册一次（NeoForge 按协议而不是方向去重），
         // 因此用 bidirectional；实际只有客户端会处理收到的包。
         registrar.playBidirectional(UiPayload.TYPE, UiPayload.STREAM_CODEC,

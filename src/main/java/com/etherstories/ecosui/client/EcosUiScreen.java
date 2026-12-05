@@ -1,295 +1,280 @@
 package com.etherstories.ecosui.client;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import com.google.gson.*;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
+import java.util.*;
+import static com.etherstories.ecosui.client.UiDocument.*;
 
-import java.util.ArrayList;
-import java.util.List;
-
-/**
- * 声明式界面渲染器。界面结构完全来自服务端 SCREEN 包；
- * 主题/尺寸来自版本化的服务端 ui.json 缓存。
- */
+/** Server-defined document renderer. All action IDs and values come from SCREEN. */
 public final class EcosUiScreen extends Screen {
-
     private JsonObject model;
-    private Theme theme;
+    private UiDocument doc;
+    private List<UiDocument.Block> blocks;
     private final List<Zone> zones = new ArrayList<>();
-    private double scroll;
-    private int contentHeight;
-    private String pageId = "";
+    private final Map<String,Double> hover = new HashMap<>();
+    private final long opened = System.nanoTime();
+    private long lastFrame=opened, pageChanged=opened, closing=0;
+    private double scroll, targetScroll, navScroll, navTarget, dt;
+    private int maxScroll, navMax, contentX, contentY, contentW, contentH, navX, navY, navW, navH;
+    private String pageId;
+    private int pageDirection=1;
+    private String focused="";
+    private boolean keyboard=false;
 
     public EcosUiScreen(JsonObject model) {
         super(Component.literal("ECOS"));
-        this.model = model;
-        this.theme = Theme.from(UiCache.definition());
-        this.pageId = str(model, "page");
+        this.model=model;
+        this.pageId=string(model,"page","");
+        reloadDefinition();
     }
-
     public void update(JsonObject next) {
-        if (next == null) return;
-        String nextPage = str(next, "page");
-        if (!nextPage.equals(pageId)) {
-            pageId = nextPage;
-            scroll = 0;
+        if(next==null || closing!=0) return;
+        String page=string(next,"page","");
+        if(!page.equals(pageId)) {
+            pageDirection=tabIndex(next,page)>=tabIndex(model,pageId)?1:-1;
+            pageId=page; blocks=doc.blocks(page); pageChanged=System.nanoTime();
+            scroll=targetScroll=0; hover.clear(); focused="";
         }
-        this.model = next;
+        model=next; zones.clear();
+        if(hover.size()>512) hover.clear();
     }
-
-    public void reloadDefinition() {
-        this.theme = Theme.from(UiCache.definition());
+    public void reloadDefinition() { doc=new UiDocument(UiCache.definition()); blocks=doc.blocks(pageId); hover.clear(); }
+    private int tabIndex(JsonObject data,String id) {
+        int i=0;
+        for(JsonElement e:array(data,"tabs")) {
+            if(e.isJsonObject() && id.equals(string(e.getAsJsonObject(),"id",""))) return i;
+            i++;
+        }
+        return i;
     }
-
-    @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        this.renderBackground(g, mouseX, mouseY, partialTick);
+    @Override public void render(GuiGraphics g,int mx,int my,float partial) {
+        try { renderDocument(g,mx,my,partial); }
+        catch(RuntimeException ex) { UiClient.reportFailure(ex); }
+    }
+    private void renderDocument(GuiGraphics g,int mx,int my,float partial) {
+        long now=System.nanoTime();
+        dt=Math.min(100,Math.max(0,(now-lastFrame)/1_000_000.0)); lastFrame=now;
+        double entrance=Motion.ease(Motion.progress(opened,now,doc.openMs));
+        double exit=closing==0?0:Motion.ease(Motion.progress(closing,now,doc.closeMs));
+        if(exit>=1) { finishClose(); return; }
+        double show=entrance*(1-exit);
         zones.clear();
-
-        int w = Math.max(280, Math.min(this.width - 40, theme.maxWidth));
-        int h = Math.max(220, Math.min(this.height - 40, theme.maxHeight));
-        int x = (this.width - w) / 2;
-        int y = (this.height - h) / 2;
-
-        g.fill(x + 5, y + 7, x + w + 5, y + h + 7, 0x66000000);
-        g.fill(x, y, x + w, y + h, theme.panel);
-        g.fill(x, y, x + w, y + 3, theme.accent);
-        g.fill(x, y + h - 1, x + w, y + h, theme.panel2);
-        g.fill(x, y, x + 1, y + h, theme.panel2);
-        g.fill(x + w - 1, y, x + w, y + h, theme.panel2);
-
-        // 标题
-        g.pose().pushPose();
-        g.pose().scale(1.35f, 1.35f, 1f);
-        g.drawString(this.font, truncate(str(model, "title"), (int) ((w - 80) / 1.35f)),
-                (int) ((x + 20) / 1.35f), (int) ((y + 15) / 1.35f), theme.text, false);
-        g.pose().popPose();
-
-        String subtitle = str(model, "subtitle");
-        if (!subtitle.isBlank())
-            g.drawString(this.font, truncate(subtitle, w - 80), x + 20, y + 42, theme.muted, false);
-
-        // 关闭按钮
-        int closeX = x + w - 30;
-        int closeY = y + 16;
-        boolean closeHover = inside(mouseX, mouseY, closeX - 4, closeY - 4, 22, 22);
-        g.fill(closeX - 4, closeY - 4, closeX + 18, closeY + 18, closeHover ? theme.panel2 : theme.panel);
-        g.drawString(this.font, "×", closeX + 2, closeY, closeHover ? theme.text : theme.muted, false);
-        zones.add(new Zone(closeX - 4, closeY - 4, 22, 22, "$close", ""));
-
-        // 页签
-        int tabsY = y + 66;
-        int tabsX = x + 20;
-        JsonArray tabs = array(model, "tabs");
-        for (JsonElement el : tabs) {
-            if (!el.isJsonObject()) continue;
-            JsonObject tab = el.getAsJsonObject();
-            String label = truncate(str(tab, "label"), 90);
-            boolean active = tab.has("active") && tab.get("active").getAsBoolean();
-            int tw = this.font.width(label) + 22;
-            if (tabsX + tw > x + w - 40) break;
-            boolean hover = inside(mouseX, mouseY, tabsX, tabsY - 6, tw, 24);
-            int bg = active ? theme.accent : (hover ? theme.panel2 : theme.panel2);
-            g.fill(tabsX, tabsY - 6, tabsX + tw, tabsY + 18, bg);
-            if (active) g.fill(tabsX, tabsY + 18, tabsX + tw, tabsY + 20, theme.accent2);
-            g.drawString(this.font, label, tabsX + 11, tabsY, active ? 0xFFFFFFFF : theme.muted, false);
-            zones.add(new Zone(tabsX, tabsY - 6, tw, 24, "tab:" + str(tab, "id"), ""));
-            tabsX += tw + 6;
-        }
-
-        int contentTop = y + 96;
-        int contentBottom = y + h - 14;
-        int contentX = x + 20;
-        int contentW = w - 40;
-        int viewH = contentBottom - contentTop;
-
-        // 收集并绘制滚动内容（裁剪到内容区）
-        g.enableScissor(x + 1, contentTop, x + w - 1, contentBottom);
-        Layout layout = layout(contentX, contentTop, contentTop + (int) scroll, contentW, mouseX, mouseY, g);
-        g.disableScissor();
-        contentHeight = layout.height;
-        int maxScroll = Math.max(0, contentHeight - viewH);
-        if (scroll > maxScroll) scroll = maxScroll;
-        if (scroll < 0) scroll = 0;
-        final int top = contentTop;
-        final int bottom = contentBottom;
-        zones.removeIf(z -> !"$close".equals(z.action) && !z.action.startsWith("tab:")
-                && (z.y + z.h < top || z.y > bottom));
-
-        if (maxScroll > 0) {
-            int trackX = x + w - 10;
-            int trackH = viewH;
-            g.fill(trackX, contentTop, trackX + 3, contentTop + trackH, theme.panel2);
-            int barH = Math.max(18, (int) (trackH * (viewH / (double) contentHeight)));
-            int barY = contentTop + (int) ((trackH - barH) * (scroll / maxScroll));
-            g.fill(trackX, barY, trackX + 3, barY + barH, theme.accent);
-        }
-
-        super.render(g, mouseX, mouseY, partialTick);
-    }
-
-    private Layout layout(int x, int baseY, int y, int width, int mouseX, int mouseY, GuiGraphics g) {
-        int cursor = y;
-
-        // 文本块
-        JsonArray text = array(model, "text");
-        for (JsonElement el : text) {
-            if (!el.isJsonPrimitive()) continue;
-            List<FormattedCharSequence> lines = this.font.split(Component.literal(el.getAsString()), width - 8);
-            for (FormattedCharSequence line : lines) {
-                if (cursor > -50) g.drawString(this.font, line, x, cursor, theme.muted, false);
-                cursor += 11;
+        if(width<20 || height<20) return;
+        g.fill(0,0,width,height,((int)(show*132)<<24)|(doc.backdrop&0xffffff));
+        int w=Math.min(doc.maxWidth,Math.max(1,width-24));
+        int h=Math.min(doc.maxHeight,Math.max(1,height-24));
+        int x=(width-w)/2, y=(height-h)/2+(int)Math.round((1-show)*12);
+        int right=x+w,bottom=y+h;
+        int reveal=Math.max(1,(int)Math.round(h*(0.78+0.22*show)));
+        g.enableScissor(Math.max(0,x),Math.max(0,y),Math.min(width,right+3),Math.min(height,y+reveal+3));
+        try {
+        g.fill(x+2,y+3,right+2,bottom+3,0x33000000);
+        g.fill(x,y,right,bottom,doc.surface);
+        g.fill(x,y,right,y+2,doc.accent);
+        int titleH=32, footerH=18;
+        boolean rail=w>=360 && !"top".equals(doc.navigation);
+        int railW=rail?Math.min(doc.railWidth,w/3):w;
+        g.fill(x,y+2,right,y+titleH,doc.rail);
+        g.drawString(font,fit(doc.brand,Math.max(12,w/3)),x+10,y+8,doc.ink,false);
+        g.drawString(font,fit(doc.caption,Math.max(0,w-115)),x+10,y+20,doc.muted,false);
+        int cw=Math.min(65,Math.max(28,font.width(doc.close)+22));
+        int cx=right-cw-4,cy=y+5;
+        Zone close=new Zone(cx,cy,cw,23,"$close","","close");
+        drawZone(g,close,mx,my,false);
+        g.drawString(font,fit(doc.close,cw-12),cx+6,cy+7,doc.ink,false);
+        zones.add(close);
+        int bodyTop=y+titleH,bodyBottom=Math.max(bodyTop,bottom-footerH);
+        navX=x; navY=bodyTop; navW=railW; navH=rail?bodyBottom-bodyTop:Math.min(29,bodyBottom-bodyTop);
+        contentX=rail?x+railW+doc.gap:x+doc.gap;
+        contentY=rail?bodyTop+doc.gap:bodyTop+navH+doc.gap;
+        contentW=Math.max(1,right-contentX-doc.gap);
+        contentH=Math.max(0,bodyBottom-contentY-doc.gap/2);
+        drawNav(g,mx,my,rail);
+        if(contentH>0) {
+            int total=layout(null,contentX,contentY,contentW,mx,my,false);
+            maxScroll=Math.max(0,total-contentH);
+            targetScroll=Math.max(0,Math.min(maxScroll,targetScroll));
+            scroll=Math.max(0,Math.min(maxScroll,Motion.approach(scroll,targetScroll,dt,doc.scrollMs)));
+            int offset=(int)Math.round((1-Motion.ease(Motion.progress(pageChanged,now,doc.pageMs)))*14*pageDirection);
+            g.enableScissor(contentX,contentY,contentX+contentW,contentY+contentH);
+            try { layout(g,contentX+offset,contentY-(int)Math.round(scroll),contentW,mx,my,true); }
+            finally { g.disableScissor(); }
+            if(maxScroll>0) {
+                int bar=Math.max(8,contentH*contentH/Math.max(1,total));
+                int by=contentY+(int)((contentH-bar)*scroll/maxScroll);
+                g.fill(right-4,by,right-2,by+bar,doc.accent);
             }
-            cursor += 4;
-        }
-        if (!text.isEmpty()) cursor += 6;
-
-        // 按钮网格
-        JsonArray buttons = array(model, "buttons");
-        if (!buttons.isEmpty()) {
-            int cols = width >= 480 ? 2 : 1;
-            int gap = 10;
-            int cellW = (width - gap * (cols - 1)) / cols;
-            int cellH = 40;
-            int i = 0;
-            for (JsonElement el : buttons) {
-                if (!el.isJsonObject()) continue;
-                JsonObject b = el.getAsJsonObject();
-                int col = i % cols;
-                int row = i / cols;
-                int bx = x + col * (cellW + gap);
-                int by = cursor + row * (cellH + gap);
-                boolean hover = inside(mouseX, mouseY, bx, by, cellW, cellH);
-                int bg = hover ? mix(theme.panel2, theme.accent, 0.22) : theme.panel2;
-                g.fill(bx, by, bx + cellW, by + cellH, bg);
-                g.fill(bx, by, bx + 3, by + cellH, hover ? theme.accent2 : theme.accent);
-                String label = truncate(str(b, "label"), cellW - 26);
-                String hint = truncate(str(b, "hint"), cellW - 26);
-                g.drawString(this.font, label, bx + 12, by + 8, theme.text, false);
-                if (!hint.isBlank())
-                    g.drawString(this.font, hint, bx + 12, by + 22, theme.muted, false);
-                zones.add(new Zone(bx, by, cellW, cellH,
-                        str(b, "action"), str(b, "raw")));
-                i++;
-            }
-            int rows = (i + cols - 1) / cols;
-            cursor += rows * (cellH + gap);
-        }
-
-        if (text.isEmpty() && buttons.isEmpty()) {
-            g.drawString(this.font, "暂无内容", x, cursor + 10, theme.muted, false);
-            cursor += 30;
-        }
-        return new Layout(cursor - baseY);
+        } else maxScroll=0;
+        g.fill(x,bottom-footerH,right,bottom,doc.rail);
+        g.fill(x,bottom-footerH,right,bottom-footerH+1,doc.line);
+        g.drawString(font,fit("ECOS / "+pageId.toUpperCase(Locale.ROOT),w-62),x+8,bottom-12,doc.muted,false);
+        g.drawString(font,"ESC",right-26,bottom-12,doc.muted,false);
+        super.render(g,mx,my,partial);
+        } finally { g.disableScissor(); }
+        if(show<0.85 || closing!=0) zones.clear();
     }
-
-    @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
-        for (int i = zones.size() - 1; i >= 0; i--) {
-            Zone z = zones.get(i);
-            if (!inside(mouseX, mouseY, z.x, z.y, z.w, z.h)) continue;
-            if ("$close".equals(z.action)) {
-                onClose();
-            } else if (!z.action.isBlank()) {
-                UiClient.sendAction(z.action, z.raw);
+    private void drawNav(GuiGraphics g,int mx,int my,boolean rail) {
+        if(navW<=0 || navH<=0) return;
+        g.fill(navX,navY,navX+navW,navY+navH,doc.rail);
+        JsonArray tabs=array(model,"tabs");
+        int total=0;
+        for(JsonElement e:tabs) if(e.isJsonObject()) total+=rail?28:Math.max(58,font.width(string(e.getAsJsonObject(),"label",""))+32);
+        navMax=Math.max(0,total-(rail?navH:navW));
+        navTarget=Math.max(0,Math.min(navMax,navTarget));
+        navScroll=Math.max(0,Math.min(navMax,Motion.approach(navScroll,navTarget,dt,doc.scrollMs)));
+        int cursor=-(int)Math.round(navScroll),index=0;
+        g.enableScissor(navX,navY,navX+navW,navY+navH);
+        try {
+            for(JsonElement e:tabs) {
+                if(!e.isJsonObject()) continue;
+                JsonObject t=e.getAsJsonObject();
+                String id=string(t,"id",""), label=string(t,"label","");
+                int extent=rail?28:Math.max(58,font.width(label)+32);
+                Zone z=new Zone(navX+(rail?0:cursor),navY+(rail?cursor:0),rail?navW:extent,rail?extent:navH,"tab:"+id,"","tab:"+id);
+                boolean active=id.equals(pageId);
+                if(z.intersects(navX,navY,navW,navH)) {
+                    drawZone(g,z,mx,my,active);
+                    if(active) g.fill(z.x,z.y,z.x+(rail?3:z.w),z.y+(rail?z.h:2),doc.accent);
+                    String code=fit(doc.tabCode(id,index),24);
+                    g.drawString(font,code,z.x+8,z.y+9,active?doc.accent:doc.muted,false);
+                    g.drawString(font,fit(label,z.w-35),z.x+30,z.y+9,doc.ink,false);
+                    addClipped(z,navX,navY,navW,navH);
+                }
+                cursor+=extent; index++;
             }
-            return true;
-        }
-        return super.mouseClicked(mouseX, mouseY, button);
+        } finally { g.disableScissor(); }
     }
-
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        scroll -= scrollY * 26;
+    private int layout(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
+        int cursor=y;
+        for(UiDocument.Block block:blocks) {
+            if(!block.label().isEmpty() && !block.type().equals("label")) {
+                if(draw) g.drawString(font,fit(block.label(),w),x,cursor,doc.muted,false);
+                cursor+=14;
+            }
+            switch(block.type()) {
+                case "heading" -> {
+                    String title=string(model,"title","ECOS"),sub=string(model,"subtitle","");
+                    if(draw) {
+                        g.pose().pushPose();
+                        g.pose().translate(x,cursor,0);
+                        g.pose().scale(1.5f,1.5f,1);
+                        g.drawString(font,fit(title,(int)(w/1.5)),0,0,doc.ink,false);
+                        g.pose().popPose();
+                    }
+                    cursor+=22;
+                    if(!sub.isBlank()) cursor=wrap(g,sub,x,cursor,w,doc.muted,draw)+5;
+                    cursor+=5;
+                }
+                case "text" -> {
+                    for(JsonElement e:array(model,"text")) if(e.isJsonPrimitive()) {
+                        int start=cursor;
+                        cursor=wrap(g,e.getAsString(),x+5,cursor+5,Math.max(1,w-10),doc.ink,draw)+5;
+                        if(draw) g.fill(x,start,x+w,start+1,doc.line);
+                    }
+                    cursor+=5;
+                }
+                case "actions" -> {
+                    JsonArray actions=array(model,"buttons");
+                    int cols=Math.max(1,Math.min(block.columns(),w/112));
+                    int gap=6, cellW=Math.max(1,(w-(cols-1)*gap)/cols), cellH=34, i=0;
+                    for(JsonElement e:actions) {
+                        if(!e.isJsonObject()) continue;
+                        JsonObject b=e.getAsJsonObject();
+                        String action=string(b,"action",""),raw=string(b,"raw","");
+                        if(!block.matches(action)) continue;
+                        int bx=x+(i%cols)*(cellW+gap),by=cursor+(i/cols)*(cellH+gap);
+                        Zone z=new Zone(bx,by,cellW,cellH,action,raw,action+"\u0000"+raw);
+                        if(draw && z.intersects(contentX,contentY,contentW,contentH)) {
+                            g.fill(bx,by,bx+cellW,by+cellH,doc.rail);
+                            drawZone(g,z,mx,my,false);
+                            g.fill(bx,by+cellH-1,bx+cellW,by+cellH,doc.line);
+                            g.drawString(font,fit(string(b,"label",""),cellW-24),bx+8,by+7,doc.ink,false);
+                            g.drawString(font,fit(string(b,"hint",""),cellW-16),bx+8,by+21,doc.muted,false);
+                            if(cellW>=26) g.drawString(font,">",bx+cellW-12,by+7,doc.accent,false);
+                            if(!action.isBlank()) addClipped(z,contentX,contentY,contentW,contentH);
+                        }
+                        i++;
+                    }
+                    if(i==0) {
+                        if(block.include().isEmpty() && block.exclude().isEmpty()) {
+                            if(draw) g.drawString(font,fit(doc.empty,w),x,cursor,doc.muted,false);
+                            cursor+=18;
+                        }
+                    } else cursor+=((i+cols-1)/cols)*(cellH+gap);
+                }
+                case "divider" -> { if(draw) g.fill(x,cursor,x+w,cursor+1,doc.line); cursor+=block.size()+1; }
+                case "label" -> { if(draw) g.drawString(font,fit(block.label(),w),x,cursor,doc.muted,false); cursor+=15; }
+                case "space" -> cursor+=block.size();
+            }
+        }
+        return cursor-y;
+    }
+    private int wrap(GuiGraphics g,String s,int x,int y,int w,int color,boolean draw) {
+        for(FormattedCharSequence line:font.split(Component.literal(s),Math.max(1,w))) {
+            if(draw) g.drawString(font,line,x,y,color,false);
+            y+=11;
+        }
+        return y;
+    }
+    private void drawZone(GuiGraphics g,Zone z,int mx,int my,boolean active) {
+        boolean inside=z.contains(mx,my) && (z.action.startsWith("tab:")?inside(mx,my,navX,navY,navW,navH):z.action.equals("$close")||inside(mx,my,contentX,contentY,contentW,contentH));
+        double t=Motion.approach(hover.getOrDefault(z.key,0.0),inside?1:0,dt,doc.hoverMs);
+        hover.put(z.key,t);
+        if(active || t>0.005) g.fill(z.x,z.y,z.x+z.w,z.y+z.h,Motion.mix(doc.rail,doc.hover,active?1:t));
+        if(keyboard && focused.equals(z.key)) {
+            g.fill(z.x,z.y,z.x+z.w,z.y+1,doc.accent);
+            g.fill(z.x,z.y+z.h-1,z.x+z.w,z.y+z.h,doc.accent);
+        }
+    }
+    private void addClipped(Zone z,int x,int y,int w,int h) {
+        int l=Math.max(x,z.x),t=Math.max(y,z.y),r=Math.min(x+w,z.x+z.w),b=Math.min(y+h,z.y+z.h);
+        if(r>l && b>t) zones.add(new Zone(l,t,r-l,b-t,z.action,z.raw,z.key));
+    }
+    @Override public boolean mouseClicked(double x,double y,int button) {
+        if(button!=0 || closing!=0) return false;
+        keyboard=false;
+        for(int i=zones.size()-1;i>=0;i--) {
+            Zone z=zones.get(i);
+            if(z.contains(x,y)) { focused=z.key; activate(z); return true; }
+        }
+        return super.mouseClicked(x,y,button);
+    }
+    private void activate(Zone z) {
+        if(closing!=0) return;
+        if(z.action.equals("$close") || z.action.equals("close")) onClose();
+        else if(!z.action.isBlank() && !z.action.equals("tab:"+pageId)) UiClient.sendAction(z.action,z.raw);
+    }
+    @Override public boolean mouseScrolled(double x,double y,double sx,double sy) {
+        if(closing!=0) return false;
+        if(inside(x,y,navX,navY,navW,navH)) navTarget=Math.max(0,Math.min(navMax,navTarget-(sy!=0?sy:sx)*30));
+        else if(inside(x,y,contentX,contentY,contentW,contentH)) targetScroll=Math.max(0,Math.min(maxScroll,targetScroll-sy*38));
+        else return false;
         return true;
     }
-
-    @Override
-    public boolean isPauseScreen() {
-        return false;
-    }
-
-    private String truncate(String s, int maxWidth) {
-        if (s == null) return "";
-        return this.font.width(s) <= maxWidth ? s : this.font.plainSubstrByWidth(s, maxWidth - 6) + "…";
-    }
-
-    private static boolean inside(double mx, double my, int x, int y, int w, int h) {
-        return mx >= x && mx <= x + w && my >= y && my <= y + h;
-    }
-
-    private static int mix(int a, int b, double t) {
-        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
-        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
-        int r = (int) (ar + (br - ar) * t);
-        int g = (int) (ag + (bg - ag) * t);
-        int bl = (int) (ab + (bb - ab) * t);
-        return 0xFF000000 | (r << 16) | (g << 8) | bl;
-    }
-
-    private static String str(JsonObject o, String key) {
-        try {
-            return o != null && o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : "";
-        } catch (Throwable t) {
-            return "";
+    @Override public boolean keyPressed(int key,int scan,int mods) {
+        if(closing!=0) return true;
+        if(key==258 && !zones.isEmpty()) {
+            int current=-1;
+            for(int i=0;i<zones.size();i++) if(zones.get(i).key.equals(focused)) {current=i;break;}
+            focused=zones.get(Math.floorMod(current<0?((mods&1)!=0?zones.size()-1:0):current+((mods&1)!=0?-1:1),zones.size())).key;
+            keyboard=true; return true;
         }
+        if((key==257 || key==335) && keyboard) for(Zone z:zones) if(z.key.equals(focused)) {activate(z);return true;}
+        if(key==264 || key==265 || key==267 || key==266) {
+            targetScroll=Math.max(0,Math.min(maxScroll,targetScroll+(key==264?32:key==265?-32:key==267?contentH:-contentH)));return true;
+        }
+        return super.keyPressed(key,scan,mods);
     }
-
-    private static JsonArray array(JsonObject o, String key) {
-        try {
-            return o != null && o.has(key) && o.get(key).isJsonArray()
-                    ? o.getAsJsonArray(key) : new JsonArray();
-        } catch (Throwable t) {
-            return new JsonArray();
-        }
-    }
-
-    private record Zone(int x, int y, int w, int h, String action, String raw) {}
-    private record Layout(int height) {}
-
-    private static final class Theme {
-        int accent = 0xFF6C8CFF;
-        int accent2 = 0xFF34D3B4;
-        int panel = 0xFF121826;
-        int panel2 = 0xFF0E1420;
-        int text = 0xFFE7EDF7;
-        int muted = 0xFF94A3B8;
-        int maxWidth = 760;
-        int maxHeight = 520;
-
-        static Theme from(JsonObject def) {
-            Theme t = new Theme();
-            try {
-                JsonObject theme = def.getAsJsonObject("theme");
-                t.accent = color(theme, "accent", t.accent);
-                t.accent2 = color(theme, "accent2", t.accent2);
-                t.panel = color(theme, "panel", t.panel);
-                t.panel2 = color(theme, "panel2", t.panel2);
-                t.text = color(theme, "text", t.text);
-                t.muted = color(theme, "muted", t.muted);
-                JsonObject win = def.getAsJsonObject("window");
-                if (win != null) {
-                    if (win.has("maxWidth")) t.maxWidth = win.get("maxWidth").getAsInt();
-                    if (win.has("maxHeight")) t.maxHeight = win.get("maxHeight").getAsInt();
-                }
-            } catch (Throwable ignored) {
-            }
-            return t;
-        }
-
-        private static int color(JsonObject o, String key, int def) {
-            try {
-                if (o == null || !o.has(key)) return def;
-                String s = o.get(key).getAsString().replace("#", "").trim();
-                return 0xFF000000 | Integer.parseInt(s, 16);
-            } catch (Throwable t) {
-                return def;
-            }
-        }
+    @Override public void onClose() { if(closing==0) { closing=System.nanoTime(); zones.clear(); } }
+    private void finishClose() { UiClient.sendAction("close",""); super.onClose(); }
+    @Override public boolean isPauseScreen() { return false; }
+    private String fit(String s,int w) { if(w<=0)return ""; return font.width(s)<=w?s:font.plainSubstrByWidth(s,Math.max(0,w-font.width("…")))+"…"; }
+    private static boolean inside(double mx,double my,int x,int y,int w,int h) {return mx>=x&&mx<x+w&&my>=y&&my<y+h;}
+    private record Zone(int x,int y,int w,int h,String action,String raw,String key) {
+        boolean contains(double mx,double my) {return inside(mx,my,x,y,w,h);}
+        boolean intersects(int l,int t,int ww,int hh) {return x<l+ww&&x+w>l&&y<t+hh&&y+h>t;}
     }
 }

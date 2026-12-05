@@ -18,6 +18,8 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 
 /** 握手、缓存同步与界面生命周期。 */
 @EventBusSubscriber(modid = EcosUi.MODID, value = Dist.CLIENT)
@@ -107,7 +109,7 @@ public final class UiClient {
         helloOk = true;
         String mode = o.has("mode") ? o.get("mode").getAsString() : "plugin";
         int protocol = o.has("protocol") ? o.get("protocol").getAsInt() : 0;
-        allowed = "auto".equals(mode) && protocol == EcosUi.PROTOCOL;
+        allowed = !failed && "auto".equals(mode) && protocol == EcosUi.PROTOCOL;
         if (o.has("error")) say(o.get("error").getAsString());
         if (!allowed) closeScreen();
         LOG.info("ECOS UI mode={} allowed={} uiVersion={}", mode, allowed,
@@ -118,19 +120,21 @@ public final class UiClient {
         transfer = o.has("transfer") ? o.get("transfer").getAsString() : null;
         pendingVersion = o.has("version") ? o.get("version").getAsString() : "";
         int total = o.has("total") ? o.get("total").getAsInt() : 0;
-        chunks = total > 0 && total <= 64 ? new String[total] : null;
+        chunks = allowed && total > 0 && total <= 64 ? new String[total] : null;
     }
 
     private static void onDefChunk(JsonObject o) {
-        if (chunks == null || transfer == null) return;
+        if (!allowed || chunks == null || transfer == null) return;
         if (!transfer.equals(o.has("transfer") ? o.get("transfer").getAsString() : "")) return;
         int i = o.has("i") ? o.get("i").getAsInt() : -1;
         if (i < 0 || i >= chunks.length) return;
-        chunks[i] = o.has("data") ? o.get("data").getAsString() : "";
+        String data = o.has("data") ? o.get("data").getAsString() : "";
+        if (data.length() > 12000) throw new IllegalArgumentException("UI chunk too large");
+        chunks[i] = data;
     }
 
     private static void onDefEnd(JsonObject o) {
-        if (chunks == null || transfer == null) return;
+        if (!allowed || chunks == null || transfer == null) return;
         if (!transfer.equals(o.has("transfer") ? o.get("transfer").getAsString() : "")) return;
         StringBuilder sb = new StringBuilder();
         for (String chunk : chunks) {
@@ -143,8 +147,14 @@ public final class UiClient {
         }
         try {
             byte[] bytes = Base64.getDecoder().decode(sb.toString());
+            if (bytes.length > 500_000) throw new IllegalArgumentException("UI definition too large");
+            String actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes), 0, 8);
+            if (!actual.equals(pendingVersion) && !"default".equals(pendingVersion))
+                throw new IllegalArgumentException("UI definition hash mismatch");
             JsonObject def = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8))
                     .getAsJsonObject();
+            int schema = def.has("schema") ? def.get("schema").getAsInt() : 1;
+            if (schema < 1 || schema > 2) throw new IllegalArgumentException("Unsupported UI schema " + schema);
             UiCache.save(pendingVersion, def);
             LOG.info("ECOS UI 定义已更新到版本 {}", pendingVersion);
             Minecraft mc = Minecraft.getInstance();
@@ -159,7 +169,7 @@ public final class UiClient {
     }
 
     private static void onScreen(JsonObject o) {
-        if (!allowed) return;
+        if (!allowed || failed) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof EcosUiScreen screen) {
             screen.update(o);
@@ -178,6 +188,7 @@ public final class UiClient {
     }
 
     public static void sendAction(String action, String raw) {
+        if (!allowed || failed) return;
         JsonObject o = new JsonObject();
         o.addProperty("t", "ACTION");
         o.addProperty("action", action == null ? "" : action);
@@ -188,6 +199,7 @@ public final class UiClient {
     public static void reportFailure(Throwable t) {
         if (failed) return;
         failed = true;
+        allowed = false;
         JsonObject o = new JsonObject();
         o.addProperty("t", "FAILED");
         o.addProperty("reason", String.valueOf(t).substring(0, Math.min(120, String.valueOf(t).length())));
