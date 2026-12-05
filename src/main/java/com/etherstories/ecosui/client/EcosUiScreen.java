@@ -38,7 +38,9 @@ public final class EcosUiScreen extends Screen {
     private boolean keyboard=false;
     private EditBox search;
     private boolean searchVisible, searchBusy, idMode;
-    private String searchMessage="";
+    private String searchMessage="",historyMessage="";
+    private boolean serverHistory;
+    private boolean localHistory(){return pageId.equals("music-history")&&!serverHistory;}
     private long searchSent;
     private String selectedAura="";
     private int auraPage;
@@ -50,7 +52,7 @@ public final class EcosUiScreen extends Screen {
 
     private boolean menuSearch(){return flag(model,"menuSearch",false);}
     private String formAction(){return string(model,"formAction","");}
-    void searchStatus(String message,boolean busy){if(!menuSearch())return;searchMessage=message;searchBusy=busy;if(!busy)searchSent=0;}
+    void searchStatus(String message,boolean busy){if(pageId.equals("music-history")){historyMessage=message;return;}if(!menuSearch())return;searchMessage=message;searchBusy=busy;if(!busy)searchSent=0;}
     private void submitSearch(){
         if(search==null||searchBusy)return;
         String query=search.getValue().trim();
@@ -79,7 +81,7 @@ public final class EcosUiScreen extends Screen {
             pageDirection=returning?-1:after>before?1:tabIndex(next,page)>=tabIndex(model,pageId)?1:-1;
             if(scrollMemory.size()>64) scrollMemory.clear();
             scrollMemory.put(pageId,targetScroll);
-            pageId=page; blocks=doc.blocks(page);
+            pageId=page; blocks=doc.blocks(page);serverHistory=false;historyMessage="";
             selectedAura="";auraPage=0;
             dragVertex=-1;mapVisible=false;mapManual=false;mapPanning=false;mapWorld="";districtTerrain.close();
             if(search!=null)search.setFocused(false);search=null;searchVisible=false;searchBusy=false;searchMessage="";idMode=false; pageChanged=System.nanoTime();
@@ -739,6 +741,16 @@ public final class EcosUiScreen extends Screen {
     private int layout(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
         int cursor=y;
         if(draw)mapVisible=false;
+        if(pageId.equals("music-history")){
+            if(draw){
+                g.drawString(font,"播放历史",x,cursor,doc.ink,false);
+                int tabW=Math.min(88,(w-6)/2);
+                localButton(g,x,cursor+16,tabW,20,"本地 "+MusicHistory.size(),"$localHistory","",mx,my,!serverHistory);
+                localButton(g,x+tabW+5,cursor+16,tabW,20,"服务端","$serverHistory","",mx,my,serverHistory);
+            }
+            cursor+=44;
+            if(localHistory())return cursor-y+historyRows(g,x,cursor,w,mx,my,draw);
+        }
         if(menuSearch())cursor+=drawSearch(g,x,cursor,w,mx,my,draw);
         for(UiDocument.Block block:blocks) {
             if(!block.label().isEmpty() && !block.type().equals("label")) {
@@ -822,7 +834,7 @@ public final class EcosUiScreen extends Screen {
                                     }catch(RuntimeException ignored){}
                                 }
                                 g.drawString(font,fit(string(b,"label",""),cellW-pad-16),bx+pad,by+7,doc.ink,false);
-                                g.drawString(font,fit(string(b,"hint",""),cellW-pad-8),bx+pad,by+21,doc.muted,false);
+                                g.drawString(font,fit(action.equals("music.hist")?MusicHistory.size()+" 条本地记录":string(b,"hint",""),cellW-pad-8),bx+pad,by+21,doc.muted,false);
                                 if(!action.isBlank()&&cellW>=26) g.drawString(font,">",bx+cellW-12,by+7,doc.accent,false);
                             }
                             if(!action.isBlank()) addClipped(z,contentX,contentY,contentW,contentH);
@@ -844,6 +856,45 @@ public final class EcosUiScreen extends Screen {
         }
         return cursor-y;
     }
+    private int historyRows(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw){
+        var entries=MusicHistory.entries();
+        int cursor=y;
+        boolean replay=flag(model,"musicHistory",false);
+        if(!historyMessage.isBlank()){
+            if(draw)g.drawString(font,fit(historyMessage,w),x,cursor,doc.muted,false);
+            cursor+=15;
+        }
+        if(entries.isEmpty()){
+            if(draw)g.drawString(font,"暂无本地播放记录",x,cursor,doc.muted,false);
+            return cursor-y+20;
+        }
+        var fmt=java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault());
+        for(var e:entries){
+            int by=cursor, h=46;
+            if(draw&&by+h>contentY&&by<contentY+contentH){
+                g.fill(x,by,x+w,by+h-3,doc.rail);
+                int cover=32;
+                if(!MusicCoverCache.draw(g,e.cover(),x+4,by+5,cover))
+                    g.renderFakeItem(new ItemStack(net.minecraft.world.item.Items.MUSIC_DISC_CAT),x+12,by+13);
+                int tx=x+42, tw=Math.max(1,w-48);
+                boolean canReplay=replay&&e.id().matches("[A-Za-z0-9_-]{1,100}")&&(e.api()==null||e.api().isBlank()||e.api().matches("[A-Za-z0-9_-]{1,50}"));
+                int bw=canReplay&&w>=130?36:0;
+                g.drawString(font,fit(e.name(),tw-bw),tx,by+5,doc.ink,false);
+                String artist=Objects.toString(e.artist(),"");
+                String album=Objects.toString(e.album(),"");
+                g.drawString(font,fit(artist+(album.isBlank()?"":" / "+album),tw-bw),tx,by+17,doc.muted,false);
+                String caller=Objects.toString(e.caller(),"");
+                String time=fmt.format(java.time.Instant.ofEpochMilli(e.observed()));
+                g.drawString(font,fit(time+(caller.isBlank()?"":" · "+caller),tw-bw),tx,by+29,doc.muted,false);
+                if(bw>0)localButton(g,x+w-bw-4,by+11,bw,22,"点歌","music.history.play",Objects.toString(e.api(),"")+"|"+e.id(),mx,my,false);
+                if(inside(mx,my,x,by,w,h-3)&&inside(mx,my,contentX,contentY,contentW,contentH))
+                    previewTooltip=Component.literal(e.name()+" / "+artist+" / "+time);
+            }
+            cursor+=h;
+        }
+        return cursor-y;
+    }
+
     private int drawSearch(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw){
         if(w<80)return 0;
         int height=menuSearch()?40:30;
@@ -912,6 +963,9 @@ public final class EcosUiScreen extends Screen {
     }
     private void activate(Zone z) {
         if(!inputReady || closing!=0) return;
+        if(z.action.equals("$localHistory")||z.action.equals("$serverHistory")){
+            serverHistory=z.action.equals("$serverHistory");scroll=targetScroll=0;historyMessage="";return;
+        }
         if(z.action.equals("$aura")){selectedAura=z.raw;return;}
         if(z.action.equals("$auraPrev")){auraPage=Math.max(0,auraPage-1);return;}
         if(z.action.equals("$auraNext")){auraPage++;return;}

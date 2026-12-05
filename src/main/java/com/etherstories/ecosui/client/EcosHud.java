@@ -112,6 +112,16 @@ public final class EcosHud {
         double dt=Math.min(100,Math.max(0,(now-lastFrame)/1_000_000.0));lastFrame=now;
         queue.removeIf(n->n.start+n.duration*1_000_000L<=now);
         int margin=doc.hudMargin;
+        if(doc.hudKind("sync")&&total>0&&syncStart>0&&(syncComplete==0||now-syncComplete<1_200_000_000L)){
+            int bw=Math.min(190,width-2*margin),bx=width-margin-bw,by=margin+34;
+            boolean done=syncComplete>0;
+            double fraction=done?1:Math.min(.99,received/(double)total);
+            panel(g,bx,by,bw,27,doc.accent);
+            String label=(done?"数据已更新":received>=total?"校验界面定义":"正在更新数据")+" "+(int)(fraction*100)+"%";
+            g.drawString(font,fit(font,label,bw-12),bx+6,by+5,doc.ink,false);
+            g.fill(bx+6,by+19,bx+bw-6,by+22,doc.line);
+            g.fill(bx+6,by+19,bx+6+(int)((bw-12)*fraction),by+22,doc.accent);
+        }
         int y=terminal?Math.max(margin,height-margin-38):margin;
         Iterator<Notice> it=queue.descendingIterator();
         while(it.hasNext()) {

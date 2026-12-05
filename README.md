@@ -6,8 +6,8 @@ ECOS 是 EtherStories 的客户端终端。服务端提供界面定义、页面�
 
 ## 安装
 
-构建：`./gradlew build`。产物：`build/libs/ecos-ui-0.9.7.jar`。
-客户端安装模组；服务端安装 ES2UniPlugin 1.20.97。
+构建：`./gradlew build`。产物：`build/libs/ecos-ui-0.9.8.jar`。
+客户端安装模组；服务端安装 ES2UniPlugin 1.20.98。
 
 ## 界面
 
@@ -47,3 +47,5 @@ ECOS 是 EtherStories 的客户端终端。服务端提供界面定义、页面�
 底栏显示客户端版本及 DSI（Definition Sync ID）。DSI 格式为 DDMMYY.N.DDMM，日期为客户端成功应用定义时的本地日期，N 为服务端累计定义发布序号，末四位为服务端发布日期（日月）。旧服务端未提供发布日期时显示 ----，不推测日期。按服务器地址保存本地应用日期；相同定义及序号的重复同步和重连不会刷新日期。实时业务数据变化不改变 DSI。传输哈希独立用于完整性校验。
 
 维护规范：[DSI](https://github.com/EVGA2048/ES2UniPlugin/blob/ecos-9.5.0-ui/docs/DSI.md)。
+
+音乐播放历史按服务器地址持久化最近 200 条本地观察记录；封面缓存为 128×128 PNG，最多 512 张或 64 MiB，历史列表不重新请求网络。服务端支持时可从历史重新提交点歌。定义更新按真实接收进度显示，重复握手复用缓存。

@@ -39,6 +39,8 @@ public final class UiClient {
     private static String[] chunks;
     private static String pendingVersion;
     private static String pendingSequence,pendingPublicationDate;
+    private static int expectedChars;
+    private static long lastChunk;
 
     @SubscribeEvent
     public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
@@ -54,6 +56,9 @@ public final class UiClient {
     public static void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.getConnection() == null) return;
+        if(chunks!=null&&System.nanoTime()-lastChunk>15_000_000_000L){
+            chunks=null;transfer=null;EcosHud.syncAbort();say("界面定义同步超时，保留原定义");
+        }
         if (!helloSent) {
             if (++ticks >= 40) sendHello();
         } else if (!helloOk && ++helloWait >= 100 && helloRetries < 3) {
@@ -81,7 +86,8 @@ public final class UiClient {
 
     private static void sendHello() {
         var server=Minecraft.getInstance().getCurrentServer();
-        UiCache.selectServer(server==null?"local":server.ip.trim().toLowerCase(java.util.Locale.ROOT));
+        String address=server==null?"local":server.ip.trim().toLowerCase(java.util.Locale.ROOT);
+        UiCache.selectServer(address);MusicHistory.select(address);
         helloSent = true;
         JsonObject o = new JsonObject();
         o.addProperty("t", "HELLO");
@@ -91,6 +97,8 @@ public final class UiClient {
         o.addProperty("hud", true);
         o.addProperty("workspace", true);
         o.addProperty("music", true);
+        o.addProperty("musicHistory",true);
+        o.addProperty("definitionAck",true);
         o.addProperty("menuSearch", true);
         o.addProperty("adminToast", true);
         o.addProperty("districtEditor", true);
@@ -151,7 +159,9 @@ public final class UiClient {
         pendingPublicationDate=UiDocument.string(o,"publicationDate","");
         int total = o.has("total") ? o.get("total").getAsInt() : 0;
         chunks = allowed && total > 0 && total <= 64 ? new String[total] : null;
-        if(chunks!=null) EcosHud.syncBegin(total);
+        expectedChars=UiDocument.integer(o,"encodedLength",0,0,700000);
+        lastChunk=System.nanoTime();
+        if(chunks!=null) EcosHud.syncBegin(expectedChars>0?expectedChars:total);
         else EcosHud.syncAbort();
     }
 
@@ -162,9 +172,9 @@ public final class UiClient {
         if (i < 0 || i >= chunks.length) return;
         String data = o.has("data") ? o.get("data").getAsString() : "";
         if (data.length() > 12000) throw new IllegalArgumentException("UI chunk too large");
-        chunks[i] = data;
+        chunks[i] = data;lastChunk=System.nanoTime();
         int count=0;
-        for(String part:chunks) if(part!=null) count++;
+        for(String part:chunks) if(part!=null) count+=expectedChars>0?part.length():1;
         EcosHud.syncChunk(count);
     }
 
@@ -196,6 +206,7 @@ public final class UiClient {
             UiCache.save(pendingVersion, def, pendingSequence, pendingPublicationDate);
             EcosHud.reload();
             EcosHud.syncDone();
+            JsonObject ack=new JsonObject();ack.addProperty("t","DEF_APPLIED");ack.addProperty("version",pendingVersion);send(ack);
             LOG.info("ECOS UI 定义已更新到版本 {}", pendingVersion);
             Minecraft mc = Minecraft.getInstance();
             if (mc.screen instanceof EcosUiScreen screen) screen.reloadDefinition();
