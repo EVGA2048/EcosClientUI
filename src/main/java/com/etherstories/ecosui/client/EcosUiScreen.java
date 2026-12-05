@@ -66,6 +66,7 @@ public final class EcosUiScreen extends Screen {
             if(scrollMemory.size()>64) scrollMemory.clear();
             scrollMemory.put(pageId,targetScroll);
             pageId=page; blocks=doc.blocks(page);
+            dragVertex=-1;mapVisible=false;
             if(search!=null)search.setFocused(false);search=null;searchVisible=false;searchBusy=false;searchMessage="";idMode=false; pageChanged=System.nanoTime();
             scroll=targetScroll=returning?scrollMemory.getOrDefault(page,0.0):0; hover.clear(); focused="";
         }
@@ -96,7 +97,7 @@ public final class EcosUiScreen extends Screen {
         Motion.WindowFrame animation=Motion.window(timeline,doc.sequenceOpen);
         inputReady=closing==0 && progress>=1;
         double show=animation.backdrop();
-        zones.clear();searchVisible=false;
+        zones.clear();searchVisible=false;mapVisible=false;
         if(searchBusy && searchSent>0 && now-searchSent>20_000_000_000L){searchBusy=false;searchMessage="请求超时";}
         if(width<20 || height<20) return;
         g.fill(0,0,width,height,((int)(show*132)<<24)|(doc.backdrop&0xffffff));
@@ -418,8 +419,89 @@ public final class EcosUiScreen extends Screen {
         return h+8;
     }
 
+    private int mapX,mapY,mapW,mapH,dragVertex=-1;
+    private double mapScale,mapCenterX,mapCenterZ;
+    private List<DistrictOverlay.Point> mapPoints=List.of();
+    private boolean mapVisible;
+    private int districtMap(GuiGraphics g,int x,int y,int w,boolean draw){
+        var data=object(model,"district");var points=DistrictOverlay.points(data);
+        if(points.isEmpty())return 0;
+        int h=Math.max(64,Math.min(148,contentH-18));
+        if(w<48)return 0;
+        if(!draw)return h+8;
+        if(y<contentY||y+h>contentY+contentH)return h+8;
+        int minX=points.stream().mapToInt(DistrictOverlay.Point::x).min().orElse(0),maxX=points.stream().mapToInt(DistrictOverlay.Point::x).max().orElse(0);
+        int minZ=points.stream().mapToInt(DistrictOverlay.Point::z).min().orElse(0),maxZ=points.stream().mapToInt(DistrictOverlay.Point::z).max().orElse(0);
+        if(dragVertex<0){
+            mapCenterX=((double)minX+maxX)/2;mapCenterZ=((double)minZ+maxZ)/2;
+            mapScale=Math.min((w-24)/Math.max(16.0,maxX-minX),(h-28)/Math.max(16.0,maxZ-minZ))*.85;
+            mapPoints=points;
+        }
+        mapX=x;mapY=y;mapW=w;mapH=h;mapVisible=true;
+        g.fill(x,y,x+w,y+h,doc.rail);
+        for(int i=0;i<w;i+=16)g.fill(x+i,y,x+i+1,y+h,doc.line);
+        for(int i=0;i<h;i+=16)g.fill(x,y+i,x+w,y+i+1,doc.line);
+        g.enableScissor(x,y,x+w,y+h);
+        try{
+            for(int i=0;i<mapPoints.size();i++){
+                var a=mapPoints.get(i);
+                int ax=px(a.x()),ay=pz(a.z());
+                if(i+1<mapPoints.size()||flag(data,"closed",false)){
+                    var b=mapPoints.get((i+1)%mapPoints.size());
+                    mapLine(g,ax,ay,px(b.x()),pz(b.z()),doc.accent);
+                }
+                g.fill(ax-2,ay-2,ax+3,ay+3,i==dragVertex?doc.ink:doc.accent);
+                g.drawString(font,Integer.toString(i+1),ax+4,ay-10,doc.ink,false);
+            }
+            if(data.has("spawn")){
+                var spawn=data.getAsJsonArray("spawn");
+                int sx=px(spawn.get(0).getAsInt()),sy=pz(spawn.get(1).getAsInt());
+                g.fill(sx-4,sy-1,sx+5,sy+2,doc.ink);g.fill(sx-1,sy-4,sx+2,sy+5,doc.ink);
+            }
+        }finally{g.disableScissor();}
+        return h+8;
+    }
+    private int px(int x){return mapX+mapW/2+(int)Math.round((x-mapCenterX)*mapScale);}
+    private int pz(int z){return mapY+mapH/2+(int)Math.round((z-mapCenterZ)*mapScale);}
+    private static void mapLine(GuiGraphics g,int x,int y,int xx,int yy,int color){
+        double len=Math.hypot(xx-x,yy-y);
+        if(len<.5)return;
+        g.pose().pushPose();
+        try{
+            g.pose().translate(x,y,0);
+            g.pose().mulPose(com.mojang.math.Axis.ZP.rotation((float)Math.atan2(yy-y,xx-x)));
+            g.fill(0,0,(int)Math.ceil(len),1,color);
+        }finally{g.pose().popPose();}
+    }
+    private boolean mapClick(double x,double y){
+        if(!mapVisible||!inputReady||!inside(x,y,mapX,mapY,mapW,mapH))return false;
+        for(int i=mapPoints.size()-1;i>=0;i--){
+            var p=mapPoints.get(i);
+            if(Math.hypot(x-px(p.x()),y-pz(p.z()))<=7){dragVertex=i;return true;}
+        }
+        return false;
+    }
+    @Override public boolean mouseDragged(double x,double y,int button,double dx,double dy){
+        if(dragVertex>=0&&button==0&&mapVisible){
+            x=Math.max(mapX+3,Math.min(mapX+mapW-3,x));y=Math.max(mapY+3,Math.min(mapY+mapH-3,y));
+            int wx=(int)Math.round(mapCenterX+(x-mapX-mapW/2.0)/mapScale),wz=(int)Math.round(mapCenterZ+(y-mapY-mapH/2.0)/mapScale);
+            var copy=new ArrayList<>(mapPoints);copy.set(dragVertex,new DistrictOverlay.Point(wx,wz));mapPoints=copy;
+            return true;
+        }
+        return super.mouseDragged(x,y,button,dx,dy);
+    }
+    @Override public boolean mouseReleased(double x,double y,int button){
+        if(dragVertex>=0&&button==0){
+            if(dragVertex>=mapPoints.size()){dragVertex=-1;return true;}
+            var p=mapPoints.get(dragVertex);
+            UiClient.sendAction("district.move",dragVertex+","+p.x()+","+p.z());dragVertex=-1;return true;
+        }
+        return super.mouseReleased(x,y,button);
+    }
+
     private int layout(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
         int cursor=y;
+        if(draw)mapVisible=false;
         if(menuSearch())cursor+=drawSearch(g,x,cursor,w,mx,my,draw);
         for(UiDocument.Block block:blocks) {
             if(!block.label().isEmpty() && !block.type().equals("label")) {
@@ -427,6 +509,7 @@ public final class EcosUiScreen extends Screen {
                 cursor+=14;
             }
             switch(block.type()) {
+                case "district" -> cursor+=districtMap(g,x,cursor,w,draw);
                 case "workspace" -> cursor+=workspace(g,x,cursor,w,mx,my,draw);
                 case "music" -> cursor+=music(g,x,cursor,w,"compact".equals(block.style()),draw);
                 case "heading" -> {
@@ -558,6 +641,7 @@ public final class EcosUiScreen extends Screen {
         if(button==3 && canBack()) { UiClient.sendAction("nav.back",""); return true; }
         if(button!=0) return false;
         keyboard=false;
+        if(mapClick(x,y))return true;
         if(searchVisible && search!=null && search.mouseClicked(x,y,button)){search.setFocused(true);return true;}
         if(search!=null)search.setFocused(false);
         for(int i=zones.size()-1;i>=0;i--) {

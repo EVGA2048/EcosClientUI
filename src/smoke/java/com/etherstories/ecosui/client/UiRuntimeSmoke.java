@@ -40,6 +40,7 @@ public final class UiRuntimeSmoke {
             check(server.etharia && server.musicEnabled && server.musicHome,"Etharia music style");
             check(server.blocks("music").stream().anyMatch(b->b.type().equals("music")),"music page");
             check(server.blocks("home-screen").stream().anyMatch(b->b.type().equals("music")),"home music block");
+            check(server.blocks("admin-region").stream().anyMatch(b->b.type().equals("district")),"district document");
             check(server.hudEnabled && server.hudKind("region") && server.hudMax==3,"HUD config");
             check(server.icon("app:navigation-app").equals("minecraft:compass"),"native item icon");
             check(server.blocks("home-screen").stream().anyMatch(b->b.type().equals("workspace")),"server document");

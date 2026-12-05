@@ -85,7 +85,7 @@ final class UiDocument {
             if (!item.isJsonObject() || out.size() >= 24) continue;
             JsonObject b = item.getAsJsonObject();
             String type = string(b,"type","");
-            if (!List.of("heading","text","actions","divider","label","space","workspace","music").contains(type)) continue;
+            if (!List.of("heading","text","actions","divider","label","space","workspace","music","district").contains(type)) continue;
             out.add(new Block(type,string(b,"label",""),integer(b,"columns",2,1,4),integer(b,"size",8,0,40), string(b,"style","list"), strings(b,"include"), strings(b,"exclude")));
         }
         if (out.isEmpty()) {

@@ -73,7 +73,7 @@ public final class UiClient {
         transfer = null;
         chunks = null;
         pendingVersion = null;
-        EcosHud.clear(); EcosMusic.clear();
+        EcosHud.clear(); EcosMusic.clear(); DistrictOverlay.clear();
     }
 
     private static void sendHello() {
@@ -88,6 +88,7 @@ public final class UiClient {
         o.addProperty("music", true);
         o.addProperty("menuSearch", true);
         o.addProperty("adminToast", true);
+        o.addProperty("districtEditor", true);
         send(o);
         LOG.info("ECOS UI HELLO sent, cached uiVersion={}", UiCache.version());
     }
@@ -106,6 +107,7 @@ public final class UiClient {
                 case "HUD_STATE" -> { if(active()) EcosHud.state(o); }
                 case "HUD_EVENT" -> { if(active()) EcosHud.event(o); }
                 case "HUD_CLEAR" -> EcosHud.clear();
+                case "DISTRICT_DRAFT" -> {if(active())DistrictOverlay.accept(o);}
                 case "MUSIC_STATE" -> { if(active()) EcosMusic.accept(o); }
                 case "SEARCH_STATUS" -> {
                     if(Minecraft.getInstance().screen instanceof EcosUiScreen screen)
@@ -125,7 +127,7 @@ public final class UiClient {
         int protocol = o.has("protocol") ? o.get("protocol").getAsInt() : 0;
         allowed = !failed && "auto".equals(mode) && protocol == EcosUi.PROTOCOL;
         if (o.has("error")) say(o.get("error").getAsString());
-        if (!allowed) { EcosHud.clear(); EcosMusic.clear(); closeScreen(); }
+        if (!allowed) { EcosHud.clear(); EcosMusic.clear(); DistrictOverlay.clear(); closeScreen(); }
         LOG.info("ECOS UI mode={} allowed={} uiVersion={}", mode, allowed,
                 o.has("uiVersion") ? o.get("uiVersion").getAsString() : "?");
     }
@@ -225,7 +227,7 @@ public final class UiClient {
         if (failed) return;
         failed = true;
         allowed = false;
-        EcosHud.clear(); EcosMusic.clear();
+        EcosHud.clear(); EcosMusic.clear(); DistrictOverlay.clear();
         JsonObject o = new JsonObject();
         o.addProperty("t", "FAILED");
         o.addProperty("reason", String.valueOf(t).substring(0, Math.min(120, String.valueOf(t).length())));

@@ -6,8 +6,8 @@ ECOS 是 EtherStories 的客户端终端。服务端提供界面定义、页面�
 
 ## 安装
 
-构建：`./gradlew build`。产物：`build/libs/ecos-ui-0.7.1.jar`。
-客户端安装模组；服务端安装 ES2UniPlugin 1.20.92。
+构建：`./gradlew build`。产物：`build/libs/ecos-ui-0.8.0.jar`。
+客户端安装模组；服务端安装 ES2UniPlugin 1.20.93。
 
 ## 界面
 
@@ -33,5 +33,7 @@ ECOS 是 EtherStories 的客户端终端。服务端提供界面定义、页面�
 | music | 音乐组件、封面尺寸、翻译、CDN 回退 |
 | hud | 通知启用状态、地区指示时长 |
 
-区块类型：heading、text、actions、label、divider、space、workspace、music。
+区块类型：heading、text、actions、label、divider、space、workspace、music、district。
 操作权限、费用及事务由服务端校验。
+
+地区编辑器显示服务端选区、顶点编号与传送点，支持拖动顶点；世界内渲染仅显示当前测绘选区。
