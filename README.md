@@ -116,3 +116,7 @@ motion.openStyle=sequence（默认）：钴蓝基准线从中心横向延伸，�
 ## Personal workspace / 0.5.0
 
 Home is no longer an application grid. The native inventory player model follows the cursor gently, with the player's actual skin/equipment and health meter. Profile fields are sent by the server. At narrow GUI scales the two columns stack; the workspace and bookmarks scroll independently. Left bookmarks extend outward when selected, retract on selection change, and remain selected inside child pages. shell.bookmarkPull and motion.bookmark control the travel distance and animation; workspace.modelWidth/modelHeight/followMouse/fields control the home layout. Existing server routes remain authoritative.
+
+
+## Etharia / AllMusic 0.6.0
+Dark bookmark navigation, a larger character stage, diagonal graphic details, light canvas and a contrasting music panel; original Minecraft font retained. The server music block supports full and compact layouts. AllMusic remains the audio player. Lyrics prefer the matching native AllMusic HUD, with server fallback; artwork prefers the existing AllMusic image buffer, then optionally fetches only HTTPS NetEase CDN (pN.music.126.net, no redirects, bounded decode). Unsupported or unavailable artwork uses a music disc placeholder. The fallback is controlled by music.cdnFallback. No AllMusic source files modified. Existing AllMusic HUD remains unchanged.

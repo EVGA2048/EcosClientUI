@@ -20,6 +20,9 @@ final class UiDocument {
     final int bookmarkPull, bookmarkMs, modelWidth, modelHeight;
     final boolean followMouse;
     final List<String> profileFields;
+    final boolean etharia, musicEnabled, musicHome, musicHud, musicTranslation;
+    final int coverSize;
+    private final JsonObject music;
 
     UiDocument(JsonObject root) {
         this.root = root == null ? new JsonObject() : root;
@@ -27,6 +30,13 @@ final class UiDocument {
         JsonObject m = object(this.root, "motion"), l = object(this.root, "labels");
         JsonObject shell = object(this.root, "shell");
         JsonObject workspace=object(this.root,"workspace");
+        music=object(this.root,"music");
+        etharia="etharia".equals(string(shell,"style","etharia"));
+        musicEnabled=flag(music,"enabled",true);
+        musicHome=flag(music,"home",true);
+        musicHud=flag(music,"hud",false);
+        musicTranslation=flag(music,"translation",true);
+        coverSize=integer(music,"coverSize",86,48,144);
         bookmarkPull=integer(shell,"bookmarkPull",9,0,18);
         bookmarkMs=integer(m,"bookmark",160,0,500);
         modelWidth=integer(workspace,"modelWidth",108,64,180);
@@ -75,7 +85,7 @@ final class UiDocument {
             if (!item.isJsonObject() || out.size() >= 24) continue;
             JsonObject b = item.getAsJsonObject();
             String type = string(b,"type","");
-            if (!List.of("heading","text","actions","divider","label","space","workspace").contains(type)) continue;
+            if (!List.of("heading","text","actions","divider","label","space","workspace","music").contains(type)) continue;
             out.add(new Block(type,string(b,"label",""),integer(b,"columns",2,1,4),integer(b,"size",8,0,40), string(b,"style","list"), strings(b,"include"), strings(b,"exclude")));
         }
         if (out.isEmpty()) {
@@ -93,6 +103,7 @@ final class UiDocument {
     String tabCode(String id, int index) {
         return string(object(root,"navigationCodes"),id,String.format(java.util.Locale.ROOT,"%02d",index+1));
     }
+    String musicLabel(String key,String fallback){return string(object(music,"labels"),key,fallback);}
     boolean hudKind(String kind) { return hudEnabled && flag(hud,kind,true); }
     String hudLabel(String key,String fallback) { return string(object(hud,"labels"),key,fallback); }
     String icon(String action) { return string(object(root,"icons"),action,""); }

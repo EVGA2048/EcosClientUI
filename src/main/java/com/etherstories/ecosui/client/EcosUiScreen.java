@@ -103,6 +103,11 @@ public final class EcosUiScreen extends Screen {
         int paneX=bookmarks?x+Math.min(doc.railWidth,Math.max(48,w/3)):x;
         g.fill(paneX+2,y+3,right+2,bottom+3,0x33000000);
         g.fill(paneX,y,right,bottom,doc.surface);
+        if(doc.etharia) {
+            g.fillGradient(paneX,y,right,bottom,doc.surface,Motion.mix(doc.surface,doc.rail,.48));
+            int stripe=Math.min(28,right-paneX);
+            for(int i=0;i<stripe;i++)g.fill(right-stripe+i,y,right-stripe+i+1,y+Math.min(28,i+1),Motion.mix(doc.surface,doc.accent,.10));
+        }
         g.fill(paneX,y,paneX+1,bottom,doc.line);
         g.fill(right-1,y,right,bottom,doc.line);
         g.fill(paneX,y,right,y+2,doc.accent);
@@ -118,16 +123,17 @@ public final class EcosUiScreen extends Screen {
         int titleH=32, footerH=18;
         boolean rail=bookmarks || (w>=360 && !"top".equals(doc.navigation));
         int railW=rail?Math.min(doc.railWidth,Math.max(48,w/3)):w;
-        g.fill(paneX,y+2,right,y+titleH,doc.rail);
+        g.fill(paneX,y+2,right,y+titleH,doc.etharia?doc.ink:doc.rail);
         int brandX=paneX+10;
         g.fill(brandX,y+8,brandX+2,y+26,doc.accent);
-        g.drawString(font,fit(doc.brand,Math.max(12,(right-paneX)/3)),brandX+7,y+8,doc.ink,false);
-        g.drawString(font,fit(doc.caption,Math.max(0,right-paneX-100)),brandX+7,y+20,doc.muted,false);
+        g.drawString(font,fit(doc.brand,Math.max(12,(right-paneX)/3)),brandX+7,y+8,doc.etharia?doc.surface:doc.ink,false);
+        g.drawString(font,fit(doc.caption,Math.max(0,right-paneX-100)),brandX+7,y+20,doc.etharia?doc.line:doc.muted,false);
         int cw=Math.min(65,Math.max(28,font.width(doc.close)+22));
         int cx=right-cw-4,cy=y+5;
         Zone close=new Zone(cx,cy,cw,23,"$close","","close");
-        drawZone(g,close,mx,my,false);
-        g.drawString(font,fit(doc.close,cw-12),cx+6,cy+7,doc.ink,false);
+        if(doc.etharia)g.fill(cx,cy,cx+cw,cy+23,Motion.mix(doc.ink,doc.accent,close.contains(mx,my)?.45:.15));
+        else drawZone(g,close,mx,my,false);
+        g.drawString(font,fit(doc.close,cw-12),cx+6,cy+7,doc.etharia?doc.surface:doc.ink,false);
         zones.add(close);
         int bodyTop=y+titleH,bodyBottom=Math.max(bodyTop,bottom-footerH);
         navX=x; navY=bodyTop; navW=railW; navH=rail?bodyBottom-bodyTop:Math.min(29,bodyBottom-bodyTop);
@@ -256,18 +262,18 @@ public final class EcosUiScreen extends Screen {
                 int left=navX+pull-(int)Math.round(pull*shift);
                 Zone z=new Zone(left,y,edge-left,tabH,"tab:"+id,"","tab:"+id);
                 if(z.intersects(navX,navY,navW,navH)) {
-                    int bg=active?doc.surface:doc.rail;
+                    int bg=doc.etharia?(active?doc.accent:doc.ink):(active?doc.surface:doc.rail);
                     boolean over=inputReady && z.contains(mx,my) && inside(mx,my,navX,navY,navW,navH);
                     double hoverT=Motion.approach(hover.getOrDefault(z.key,0.0),over?1:0,dt,doc.hoverMs);
                     hover.put(z.key,hoverT);
                     g.fill(left+1,y+1,edge,y+tabH+1,0x33000000);
-                    g.fill(left,y+2,edge,y+tabH-2,Motion.mix(bg,doc.hover,hoverT));
+                    g.fill(left,y+2,edge,y+tabH-2,Motion.mix(bg,doc.etharia?doc.accent:doc.hover,hoverT*.75));
                     g.fill(left+2,y,edge,y+2,bg);
                     g.fill(left+2,y+tabH-2,edge,y+tabH,bg);
                     g.fill(left+2,y,edge,y+1,doc.line);
                     g.fill(left+2,y+tabH-1,edge,y+tabH,doc.line);
                     g.fill(left,y+3,left+2,y+tabH-3,active?doc.accent:doc.line);
-                    g.drawString(font,fit(label,edge-left-12),left+7,y+7,active?doc.accent:doc.ink,false);
+                    g.drawString(font,fit(label,edge-left-12),left+7,y+7,doc.etharia?doc.surface:active?doc.accent:doc.ink,false);
                     if(keyboard && focused.equals(z.key))g.fill(left+3,y+tabH-2,edge-2,y+tabH-1,doc.accent);
                     addClipped(z,navX,navY,navW,navH);
                 }
@@ -287,7 +293,7 @@ public final class EcosUiScreen extends Screen {
             rows=ordered;
         }
         boolean sideBySide=w>=180;
-        int modelW=sideBySide?Math.min(doc.modelWidth,w/3):w;
+        int modelW=sideBySide?Math.min(doc.modelWidth,w*2/5):w;
         int modelH=doc.modelHeight;
         int infoX=sideBySide?x+modelW+12:x;
         int infoW=Math.max(1,x+w-infoX);
@@ -296,14 +302,19 @@ public final class EcosUiScreen extends Screen {
         String name=string(profile,"name",string(model,"subtitle",""));
         String signature=string(profile,"signature","");
         if(draw) {
-            g.fill(x,y,x+modelW,y+modelH,doc.rail);
+            g.fillGradient(x,y,x+modelW,y+modelH,doc.rail,doc.surface);
+            if(doc.etharia){
+                int band=Math.min(modelW,modelH/2);
+                for(int i=0;i<band;i++)g.fill(x+i,y+modelH-band+i,x+i+1,y+modelH,Motion.mix(doc.rail,doc.accent,.17));
+                g.drawString(font,fit("ETHARIA",modelW-10),x+5,y+8,doc.muted,false);
+            }
             g.fill(x,y,x+modelW,y+1,doc.line);
             g.fill(x,y+modelH-1,x+modelW,y+modelH,doc.line);
             g.fill(x+5,y+5,x+17,y+6,doc.accent);
             var player=Minecraft.getInstance().player;
             if(player!=null && modelW>=30 && y+modelH>contentY && y<contentY+contentH) {
-                int l=x+5,t=y+9,r=x+modelW-5,b=y+modelH-9;
-                int scale=Math.max(8,Math.min((b-t)/3,(r-l)/2));
+                int l=x+5,t=y+18,r=x+modelW-5,b=y+modelH-12;
+                int scale=Math.max(8,Math.min((b-t)*4/9,(r-l)*2/3));
                 double targetYaw=doc.followMouse?Math.max(-.45,Math.min(.45,((l+r)/2.0-mx)/100)):0;
                 double targetPitch=doc.followMouse?Math.max(-.25,Math.min(.25,((t+b)/2.0-my)/140)):0;
                 avatarYaw=Motion.approach(avatarYaw,targetYaw,dt,160);
@@ -339,6 +350,58 @@ public final class EcosUiScreen extends Screen {
         return Math.max(y+modelH,rowY)-y+8;
     }
 
+    private int music(GuiGraphics g,int x,int y,int w,boolean compact,boolean draw) {
+        if(!doc.musicEnabled || compact&&!doc.musicHome)return 0;
+        boolean playing=EcosMusic.playing();
+        int cover=compact?38:Math.min(doc.coverSize,Math.max(40,w/3));
+        int h=compact?56:Math.max(cover+20,120);
+        if(w<110)cover=0;
+        int tx=x+(cover>0?cover+13:7),tw=Math.max(1,x+w-tx-6);
+        if(draw){
+            g.fill(x,y,x+w,y+h,doc.etharia?doc.ink:doc.rail);
+            int ink=doc.etharia?doc.surface:doc.ink, muted=doc.etharia?doc.line:doc.muted;
+            g.fill(x,y,x+w,y+1,doc.accent);
+            if(cover>0){
+                int cx=x+5,cy=y+6;
+                g.fill(cx,cy,cx+cover,cy+cover,doc.rail);
+                if(!EcosMusic.cover(g,cx,cy,cover)){
+                    g.renderFakeItem(new ItemStack(net.minecraft.world.item.Items.MUSIC_DISC_CAT),cx+(cover-16)/2,cy+(cover-16)/2);
+                }
+            }
+            String status=!EcosMusic.available()?doc.musicLabel("unavailable","AllMusic 未连接"):
+                    EcosMusic.muted()?doc.musicLabel("muted","已关闭听歌"):
+                    playing?doc.musicLabel("playing","正在播放"):doc.musicLabel("idle","暂无播放");
+            g.drawString(font,fit("ALLMUSIC / "+status,tw),tx,y+6,muted,false);
+            if(playing){
+                g.drawString(font,fit(EcosMusic.value("name"),tw),tx,y+19,ink,false);
+                if(compact){
+                    String line=EcosMusic.lyric(false);
+                    if(line.isBlank() || EcosMusic.muted())line=EcosMusic.value("artist");
+                    g.drawString(font,fit(line.replace('\n',' '),tw),tx,y+31,muted,false);
+                }else{
+                    g.drawString(font,fit(EcosMusic.value("artist")+" / "+EcosMusic.value("album"),tw),tx,y+32,muted,false);
+                    String previous=EcosMusic.value("previous"),lyric=EcosMusic.lyric(false),translation=EcosMusic.lyric(true),next=EcosMusic.value("next");
+                    g.drawString(font,fit(previous.replace('\n',' '),tw),tx,y+46,muted,false);
+                    int ly=(int)Math.round(4*(1-EcosMusic.lyricEnter()));
+                    g.drawString(font,fit((lyric.isBlank()?doc.musicLabel("noLyric","暂无歌词"):lyric).replace('\n',' '),tw),tx,y+58+ly,ink,false);
+                    if(doc.musicTranslation&&!translation.isBlank())g.drawString(font,fit(translation.replace('\n',' '),tw),tx,y+71,muted,false);
+                    else g.drawString(font,fit(next.replace('\n',' '),tw),tx,y+71,muted,false);
+                    if(doc.musicTranslation&&!translation.isBlank()&&h>=114)g.drawString(font,fit(next.replace('\n',' '),tw),tx,y+84,muted,false);
+                }
+                long position=EcosMusic.position(),duration=EcosMusic.duration();
+                if(duration>0){
+                    double progress=Motion.clamp(position/(double)duration);
+                    int barY=y+h-5;
+                    g.fill(x+5,barY,x+w-5,barY+2,muted);
+                    g.fill(x+5,barY,x+5+(int)((w-10)*progress),barY+2,doc.accent);
+                    if(!compact){String time=EcosMusic.time(position)+" / "+EcosMusic.time(duration);
+                        g.drawString(font,fit(time,tw),tx,y+h-16,muted,false);}
+                }
+            }
+        }
+        return h+8;
+    }
+
     private int layout(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
         int cursor=y;
         for(UiDocument.Block block:blocks) {
@@ -348,6 +411,7 @@ public final class EcosUiScreen extends Screen {
             }
             switch(block.type()) {
                 case "workspace" -> cursor+=workspace(g,x,cursor,w,mx,my,draw);
+                case "music" -> cursor+=music(g,x,cursor,w,"compact".equals(block.style()),draw);
                 case "heading" -> {
                     String title=string(model,"title","ECOS"),sub=string(model,"subtitle","");
                     if(draw) {

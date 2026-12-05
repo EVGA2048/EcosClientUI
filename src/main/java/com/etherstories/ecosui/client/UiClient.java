@@ -73,7 +73,7 @@ public final class UiClient {
         transfer = null;
         chunks = null;
         pendingVersion = null;
-        EcosHud.clear();
+        EcosHud.clear(); EcosMusic.clear();
     }
 
     private static void sendHello() {
@@ -85,6 +85,7 @@ public final class UiClient {
         o.addProperty("mod", EcosUi.VERSION);
         o.addProperty("hud", true);
         o.addProperty("workspace", true);
+        o.addProperty("music", true);
         send(o);
         LOG.info("ECOS UI HELLO sent, cached uiVersion={}", UiCache.version());
     }
@@ -103,6 +104,7 @@ public final class UiClient {
                 case "HUD_STATE" -> { if(active()) EcosHud.state(o); }
                 case "HUD_EVENT" -> { if(active()) EcosHud.event(o); }
                 case "HUD_CLEAR" -> EcosHud.clear();
+                case "MUSIC_STATE" -> { if(active()) EcosMusic.accept(o); }
                 default -> { }
             }
         } catch (Throwable t) {
@@ -117,7 +119,7 @@ public final class UiClient {
         int protocol = o.has("protocol") ? o.get("protocol").getAsInt() : 0;
         allowed = !failed && "auto".equals(mode) && protocol == EcosUi.PROTOCOL;
         if (o.has("error")) say(o.get("error").getAsString());
-        if (!allowed) { EcosHud.clear(); closeScreen(); }
+        if (!allowed) { EcosHud.clear(); EcosMusic.clear(); closeScreen(); }
         LOG.info("ECOS UI mode={} allowed={} uiVersion={}", mode, allowed,
                 o.has("uiVersion") ? o.get("uiVersion").getAsString() : "?");
     }
@@ -217,7 +219,7 @@ public final class UiClient {
         if (failed) return;
         failed = true;
         allowed = false;
-        EcosHud.clear();
+        EcosHud.clear(); EcosMusic.clear();
         JsonObject o = new JsonObject();
         o.addProperty("t", "FAILED");
         o.addProperty("reason", String.valueOf(t).substring(0, Math.min(120, String.valueOf(t).length())));
