@@ -21,7 +21,8 @@ final class UiDocument {
     final boolean followMouse;
     final List<String> profileFields;
     final boolean etharia, musicEnabled, musicHome, musicHud, musicTranslation;
-    final int coverSize;
+    final int coverSize, tickerSpeed;
+    final boolean tickerEnabled;
     private final JsonObject music;
 
     UiDocument(JsonObject root) {
@@ -31,6 +32,7 @@ final class UiDocument {
         JsonObject shell = object(this.root, "shell");
         JsonObject workspace=object(this.root,"workspace");
         music=object(this.root,"music");
+        tickerEnabled=flag(shell,"ticker",true);tickerSpeed=integer(shell,"tickerSpeed",32,10,120);
         etharia="etharia".equals(string(shell,"style","etharia"));
         musicEnabled=flag(music,"enabled",true);
         musicHome=flag(music,"home",true);
@@ -85,7 +87,7 @@ final class UiDocument {
             if (!item.isJsonObject() || out.size() >= 24) continue;
             JsonObject b = item.getAsJsonObject();
             String type = string(b,"type","");
-            if (!List.of("heading","text","actions","divider","label","space","workspace","music","district").contains(type)) continue;
+            if (!List.of("heading","text","actions","divider","label","space","workspace","music","district","calendar","insurance","aura").contains(type)) continue;
             out.add(new Block(type,string(b,"label",""),integer(b,"columns",2,1,4),integer(b,"size",8,0,40), string(b,"style","list"), strings(b,"include"), strings(b,"exclude")));
         }
         if (out.isEmpty()) {

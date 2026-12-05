@@ -40,6 +40,14 @@ public final class EcosUiScreen extends Screen {
     private boolean searchVisible, searchBusy, idMode;
     private String searchMessage="";
     private long searchSent;
+    private String selectedAura="";
+    private int auraPage;
+    private double tickerOffset;
+    private String tickerText="";
+    private Component previewTooltip;
+    private JsonArray liveTicker=new JsonArray();
+    void ticker(JsonArray values){liveTicker=values;}
+
     private boolean menuSearch(){return flag(model,"menuSearch",false);}
     void searchStatus(String message,boolean busy){if(!menuSearch())return;searchMessage=message;searchBusy=busy;if(!busy)searchSent=0;}
     private void submitSearch(){
@@ -52,7 +60,7 @@ public final class EcosUiScreen extends Screen {
 
     public EcosUiScreen(JsonObject model) {
         super(Component.literal("ECOS"));
-        this.model=model;
+        this.model=model;this.liveTicker=array(model,"ticker");
         this.pageId=string(model,"page","");
         reloadDefinition();
     }
@@ -66,11 +74,12 @@ public final class EcosUiScreen extends Screen {
             if(scrollMemory.size()>64) scrollMemory.clear();
             scrollMemory.put(pageId,targetScroll);
             pageId=page; blocks=doc.blocks(page);
+            selectedAura="";auraPage=0;
             dragVertex=-1;mapVisible=false;
             if(search!=null)search.setFocused(false);search=null;searchVisible=false;searchBusy=false;searchMessage="";idMode=false; pageChanged=System.nanoTime();
             scroll=targetScroll=returning?scrollMemory.getOrDefault(page,0.0):0; hover.clear(); focused="";
         }
-        model=next; zones.clear();
+        model=next;liveTicker=array(next,"ticker"); zones.clear();
         if(hover.size()>512) hover.clear();
     }
     public void reloadDefinition() { doc=new UiDocument(UiCache.definition()); blocks=doc.blocks(pageId); hover.clear(); icons.clear(); bookmarkOffsets.clear(); }
@@ -83,7 +92,7 @@ public final class EcosUiScreen extends Screen {
         return i;
     }
     @Override public void render(GuiGraphics g,int mx,int my,float partial) {
-        try { renderDocument(g,mx,my,partial); EcosHud.render(g,font,width,height,true); }
+        try { previewTooltip=null;renderDocument(g,mx,my,partial); EcosHud.render(g,font,width,height,true); if(previewTooltip!=null)g.renderTooltip(font,previewTooltip,mx,my); }
         catch(RuntimeException ex) { UiClient.reportFailure(ex); }
     }
     private void renderDocument(GuiGraphics g,int mx,int my,float partial) {
@@ -137,10 +146,11 @@ public final class EcosUiScreen extends Screen {
         if(contentReveal<=0) return;
         g.enableScissor(x,y,right,Math.min(bottom,y+contentReveal));
         try {
-        int titleH=32, footerH=18;
+        int titleH=doc.tickerEnabled?47:32, footerH=18;
         boolean rail=bookmarks || (w>=360 && !"top".equals(doc.navigation));
         int railW=rail?Math.min(doc.railWidth,Math.max(48,w/3)):w;
-        g.fill(paneX,y+2,right,y+titleH,doc.etharia?doc.ink:doc.rail);
+        g.fill(paneX,y+2,right,y+32,doc.etharia?doc.ink:doc.rail);
+        if(doc.tickerEnabled)drawTicker(g,paneX,y+32,right,now);
         int brandX=paneX+10;
         g.fill(brandX,y+8,brandX+2,y+26,doc.accent);
         g.drawString(font,fit(doc.brand,Math.max(12,(right-paneX)/3)),brandX+7,y+8,doc.etharia?doc.surface:doc.ink,false);
@@ -315,7 +325,11 @@ public final class EcosUiScreen extends Screen {
         int infoX=sideBySide?x+modelW+12:x;
         int infoW=Math.max(1,x+w-infoX);
         int infoY=sideBySide?y:y+modelH+12;
-        int rowY=infoY+36;
+        int hour=java.time.LocalTime.now().getHour();
+        String greet=hour<5?"晚上好":hour<11?"上午好":hour<14?"中午好":hour<18?"下午好":"晚上好";
+        String greeting=greet+"，"+string(profile,"name",string(model,"subtitle",""));
+        boolean twoLine=font.width(greeting)>infoW;
+        int rowY=infoY+(twoLine?36:25)+(string(profile,"signature","").isBlank()?0:11);
         String name=string(profile,"name",string(model,"subtitle",""));
         String signature=string(profile,"signature","");
         if(draw) {
@@ -338,17 +352,18 @@ public final class EcosUiScreen extends Screen {
                 avatarPitch=Motion.approach(avatarPitch,targetPitch,dt,160);
                 InventoryScreen.renderEntityInInventoryFollowsAngle(g,l,t,r,b,scale,0.0625f,(float)avatarYaw,(float)avatarPitch,player);
             }
-            if(player!=null) {
-                EcosHud.segments(g,x+5,y+modelH-6,Math.max(1,modelW-10),3,
-                        player.getHealth()/Math.max(1,player.getMaxHealth()),doc.accent,doc.line);
-            }
-            g.drawString(font,fit(string(model,"title",""),infoW),infoX,infoY,doc.muted,false);
+
+
             g.pose().pushPose();
             try {
-                g.pose().translate(infoX,infoY+13,0);g.pose().scale(1.5f,1.5f,1);
-                g.drawString(font,fit(name,(int)(infoW/1.5)),0,0,doc.ink,false);
+                float scale=font.width(greeting)*1.5<=infoW?1.5f:1f;
+                g.pose().translate(infoX,infoY+5,0);g.pose().scale(scale,scale,1);
+                if(twoLine){
+                    g.drawString(font,fit(greet+"，",infoW),0,0,doc.ink,false);
+                    g.drawString(font,fit(name,infoW),0,13,doc.ink,false);
+                }else g.drawString(font,fit(greeting,(int)(infoW/scale)),0,0,doc.ink,false);
             } finally {g.pose().popPose();}
-            if(!signature.isBlank())g.drawString(font,fit(signature,infoW),infoX,infoY+29,doc.muted,false);
+            if(!signature.isBlank())g.drawString(font,fit(signature,infoW),infoX,infoY+(twoLine?32:21),doc.muted,false);
         }
         for(JsonObject row:rows) {
             String id=string(row,"id",""),label=string(row,"label",""),value=string(row,"value","");
@@ -499,6 +514,173 @@ public final class EcosUiScreen extends Screen {
         return super.mouseReleased(x,y,button);
     }
 
+    private void drawTicker(GuiGraphics g,int x,int y,int right,long now){
+        int w=right-x;
+        g.fill(x,y,right,y+15,doc.ink);
+        g.fill(x,y+14,right,y+15,doc.accent);
+        if(w<60)return;
+        StringBuilder text=new StringBuilder();
+        for(var e:liveTicker)if(e.isJsonPrimitive()){
+            if(!text.isEmpty())text.append("     /     ");
+            text.append(e.getAsString());
+        }
+        if(text.isEmpty())return;
+        String line=text.toString();
+        if(!line.equals(tickerText))tickerText=line;
+        int period=font.width(line)+48;
+        tickerOffset=(tickerOffset+dt*doc.tickerSpeed/1000)%Math.max(1,period);
+        g.enableScissor(x+7,y+1,right-7,y+14);
+        try{
+            for(int at=x+7-(int)tickerOffset;at<right;at+=period)
+                g.drawString(font,line,at,y+4,doc.line,false);
+        }finally{g.disableScissor();}
+    }
+    private void localButton(GuiGraphics g,int x,int y,int w,int h,String label,String action,String raw,int mx,int my,boolean active){
+        if(w<=0)return;
+        Zone z=new Zone(x,y,w,h,action,raw,action+"\u0000"+raw);
+        g.fill(x,y,x+w,y+h,active?doc.accent:doc.rail);
+        if(!active)drawZone(g,z,mx,my,false);
+        g.drawString(font,fit(label,w-8),x+4,y+(h-9)/2,active?doc.surface:doc.ink,false);
+        if(!action.isBlank())addClipped(z,contentX,contentY,contentW,contentH);
+    }
+    private int calendar(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw){
+        JsonObject data=object(model,"calendar");
+        if(!data.has("month"))return 0;
+        int start=integer(data,"start",0,0,6),days=integer(data,"days",31,28,31);
+        int weeks=(start+days+6)/7, gap=3, cellW=Math.max(1,(w-6*gap)/7), cellH=30;
+        int h=48+weeks*(cellH+gap)+8;
+        if(!draw)return h;
+        String month=string(data,"month",""),today=string(data,"today","");
+        int tickets=integer(data,"tickets",0,0,100000),streak=integer(data,"streak",0,0,100000);
+        Set<Integer> done=new HashSet<>();
+        for(var e:array(data,"checked"))try{done.add(e.getAsInt());}catch(RuntimeException ignored){}
+        localButton(g,x,y,36,21,"上月","ck.prev","",mx,my,false);
+        localButton(g,x+w-36,y,36,21,"下月","ck.next","",mx,my,false);
+        g.drawString(font,fit(month,Math.max(1,w-78)),x+Math.max(39,(w-font.width(month))/2),y+7,doc.ink,false);
+        g.drawString(font,fit("连续签到 "+streak+" 天    补签券 "+tickets,w),x,y+26,doc.muted,false);
+        String[] week={"一","二","三","四","五","六","日"};
+        for(int i=0;i<7;i++)g.drawString(font,week[i],x+i*(cellW+gap)+Math.max(0,(cellW-font.width(week[i]))/2),y+38,doc.muted,false);
+        for(int d=1;d<=days;d++){
+            int slot=start+d-1,bx=x+slot%7*(cellW+gap),by=y+48+slot/7*(cellH+gap);
+            String date=month+"-"+String.format(Locale.ROOT,"%02d",d);
+            boolean current=date.equals(today),future=date.compareTo(today)>0,checked=done.contains(d);
+            String action=!checked&&!future?(current?"ck.do":tickets>0?"ck.makeup":""):"";
+            g.fill(bx,by,bx+cellW,by+cellH,checked?doc.hover:doc.rail);
+            if(current)g.fill(bx,by,bx+cellW,by+2,doc.accent);
+            int color=checked?doc.accent:future?doc.muted:doc.ink;
+            g.drawString(font,Integer.toString(d),bx+4,by+5,color,false);
+            String state=checked?"已签":future?"":current?"签到":tickets>0?"补签":"未签";
+            g.drawString(font,fit(state,cellW-7),bx+4,by+18,color,false);
+            if(!action.isBlank()){
+                Zone z=new Zone(bx,by,cellW,cellH,action,date,action+"\u0000"+date);
+                if(z.contains(mx,my))g.fill(bx,by+cellH-2,bx+cellW,by+cellH,doc.accent);
+                addClipped(z,contentX,contentY,contentW,contentH);
+            }
+        }
+        return h;
+    }
+    private int insurance(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw){
+        var data=object(model,"backup");
+        if(!data.has("time")){if(draw)g.drawString(font,"尚无备份",x,y+4,doc.muted,false);return 22;}
+        boolean side=w>=280;
+        int left=side?Math.min(116,w/3):w;
+        int rx=side?x+left+10:x,ry=side?y:y+48,rw=side?w-left-10:w;
+        int columns=Math.max(1,Math.min(9,(rw-4)/18));
+        int slot=Math.max(18,Math.min(27,(rw-4)/columns));
+        int equipmentRows=(5+columns-1)/columns;
+        int h=ry-y+18+slot*(equipmentRows+(36+columns-1)/columns)+12;
+        if(!draw)return h;
+        g.fill(x,y,x+left,y+42,doc.rail);
+        g.drawString(font,fit(flag(data,"pinned",false)?"更新前备份":"最新备份",left-10),x+5,y+5,doc.muted,false);
+        g.drawString(font,fit(string(data,"time",""),left-10),x+5,y+17,doc.ink,false);
+        g.drawString(font,integer(data,"count",0,0,1000)+" 个物品槽",x+5,y+29,doc.muted,false);
+        g.drawString(font,"装备 / 副手",rx,ry+2,doc.muted,false);
+        int by=ry+15;
+        var armor=array(data,"armor");var offhand=array(data,"offhand");
+        for(int i=0;i<4;i++)itemSlot(g,armor,3-i,rx+i%columns*slot,by+i/columns*slot,slot,mx,my);
+        itemSlot(g,offhand,0,rx+4%columns*slot,by+4/columns*slot,slot,mx,my);
+        var storage=array(data,"storage");
+        for(int i=0;i<36;i++){
+            int index=i<27?i+9:i-27;
+            itemSlot(g,storage,index,rx+(i%columns)*slot,by+equipmentRows*slot+4+(i/columns)*slot,slot,mx,my);
+        }
+        return h+8;
+    }
+    private void itemSlot(GuiGraphics g,JsonArray a,int i,int x,int y,int size,int mx,int my){
+        g.fill(x,y,x+size-2,y+size-2,doc.rail);
+        g.fill(x,y,x+size-2,y+1,doc.line);
+        if(i>=a.size()||!a.get(i).isJsonObject())return;
+        var item=a.get(i).getAsJsonObject();String id=string(item,"id","");
+        if(id.isBlank())return;
+        ResourceLocation key=ResourceLocation.tryParse(id);
+        boolean known=key!=null&&BuiltInRegistries.ITEM.containsKey(key);
+        ItemStack stack=new ItemStack(known?BuiltInRegistries.ITEM.get(key):net.minecraft.world.item.Items.BARRIER);
+        int count=integer(item,"count",1,1,99999);
+        g.renderFakeItem(stack,x+(size-18)/2,y+(size-18)/2);
+        if(count>1){String n=Integer.toString(count);g.drawString(font,n,x+size-3-font.width(n),y+size-11,doc.ink,true);}
+        if(inputReady&&inside(mx,my,x,y,size-2,size-2)&&inside(mx,my,contentX,contentY,contentW,contentH)){
+            previewTooltip=Component.literal(string(item,"name",id)+" ×"+count+(known?"":" / "+id));
+            g.fill(x,y+size-3,x+size-2,y+size-2,doc.accent);
+        }
+    }
+    private int aura(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw){
+        List<JsonObject> choices=new ArrayList<>();
+        for(var e:array(model,"buttons"))if(e.isJsonObject()&&"aura.go".equals(string(e.getAsJsonObject(),"action","")))choices.add(e.getAsJsonObject());
+        if(choices.isEmpty())return 0;
+        if(selectedAura.isBlank()){selectedAura=string(model,"equippedAura","");if(selectedAura.isBlank())selectedAura=string(choices.getFirst(),"raw","");}
+        JsonObject chosen=choices.stream().filter(b->selectedAura.equals(string(b,"raw",""))).findFirst().orElse(choices.getFirst());
+        boolean side=w>=200;
+        int modelW=side?Math.min(136,w/2):w,modelH=136;
+        int listX=side?x+modelW+9:x,listY=side?y:y+modelH+25,listW=side?w-modelW-9:w;
+        int perPage=6;
+        int pages=(choices.size()+perPage-1)/perPage;
+        auraPage=Math.max(0,Math.min(pages-1,auraPage));
+        int from=auraPage*perPage,to=Math.min(choices.size(),from+perPage);
+        int h=Math.max(modelH+25,listY-y+perPage*22+24)+8;
+        if(!draw)return h;
+        g.fillGradient(x,y,x+modelW,y+modelH,doc.rail,doc.surface);
+        var player=Minecraft.getInstance().player;
+        if(player!=null&&modelW>=30&&y+modelH>contentY&&y<contentY+contentH){
+            InventoryScreen.renderEntityInInventoryFollowsAngle(g,x+6,y+9,x+modelW-6,y+modelH-12,Math.min(48,modelW/3),0.0625f,0.25f,0,player);
+            if(!selectedAura.equals("FIELD_RIG"))previewAura(g,x,y,modelW,modelH,selectedAura);
+            else g.drawString(font,fit("装备后显示",modelW-10),x+5,y+modelH-10,doc.muted,false);
+        }
+        g.drawString(font,fit(string(chosen,"label",""),modelW-10),x+5,y+5,doc.ink,false);
+        localButton(g,x,y+modelH+3,modelW,20,string(chosen,"hint","装备"),"aura.go",string(chosen,"raw",""),mx,my,true);
+        for(int i=from;i<to;i++){
+            var b=choices.get(i);String raw=string(b,"raw","");
+            localButton(g,listX,listY+(i-from)*22,listW,20,string(b,"label",""),"$aura",raw,mx,my,raw.equals(selectedAura));
+        }
+        int py=listY+perPage*22;
+        if(auraPage>0)localButton(g,listX,py,Math.min(35,listW/3),20,"上一页","$auraPrev","",mx,my,false);
+        if(auraPage+1<pages)localButton(g,listX+listW-Math.min(35,listW/3),py,Math.min(35,listW/3),20,"下一页","$auraNext","",mx,my,false);
+        g.drawString(font,(auraPage+1)+"/"+pages,listX+listW/2-10,py+6,doc.muted,false);
+        return h;
+    }
+    private void previewAura(GuiGraphics g,int x,int y,int w,int h,String type){
+        double time=System.nanoTime()/1e9;
+        int rgb=switch(type){
+            case "HEARTBEAT","NETHER_FLAME"->0xffdc6248;
+            case "VOID_ECHO","DRAGON_SOUL","WITCH_RING","ENCHANT_DRIFT"->0xffb585e9;
+            case "GOLD_ORBIT","FIREFLY","TOTEM_BLESS"->0xffe6bb50;
+            case "SAKURA"->0xffe3a9cd;
+            case "ASH_DRIFT"->0xff77808d;
+            case "SNOW_VEIL","CLOUD_PUFF","STARDUST"->0xffe0ecff;
+            default->0xff68b8ed;
+        };
+        g.enableScissor(x,y,x+w,y+h);
+        try{
+            boolean falling=Set.of("RAIN_VEIL","SNOW_VEIL","SPORE_FALL","SAKURA").contains(type);
+            for(int i=0;i<22;i++){
+                double a=i*2.399963+time*.8,phase=(i*.137+time*.31)%1;
+                int px=x+w/2+(int)(Math.cos(a)*w*.35),py=falling?y+12+(int)(phase*(h-23)):y+h-23-(int)(phase*h*.69)+ (int)(Math.sin(a)*7);
+                int size=type.equals("CLOUD_PUFF")?4:2;
+                if(type.equals("HEARTBEAT")||type.equals("NOTE_CIRCLE")||type.equals("GOLD_ORBIT"))py=y+h-24+(int)(Math.sin(a)*9);
+                g.fill(px,py,px+size,py+size,((int)(130+100*Math.sin(Math.PI*phase))<<24)|(rgb&0xffffff));
+            }
+        }finally{g.disableScissor();}
+    }
+
     private int layout(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
         int cursor=y;
         if(draw)mapVisible=false;
@@ -509,6 +691,9 @@ public final class EcosUiScreen extends Screen {
                 cursor+=14;
             }
             switch(block.type()) {
+                case "calendar" -> cursor+=calendar(g,x,cursor,w,mx,my,draw);
+                case "insurance" -> cursor+=insurance(g,x,cursor,w,mx,my,draw);
+                case "aura" -> cursor+=aura(g,x,cursor,w,mx,my,draw);
                 case "district" -> cursor+=districtMap(g,x,cursor,w,draw);
                 case "workspace" -> cursor+=workspace(g,x,cursor,w,mx,my,draw);
                 case "music" -> cursor+=music(g,x,cursor,w,"compact".equals(block.style()),draw);
@@ -543,6 +728,9 @@ public final class EcosUiScreen extends Screen {
                         JsonObject b=e.getAsJsonObject();
                         String action=string(b,"action",""),raw=string(b,"raw","");
                         if(!block.matches(action)) continue;
+                        if(pageId.equals("checkin")&&model.has("calendar")&&blocks.stream().anyMatch(v->v.type().equals("calendar")))continue;
+                        if(pageId.equals("aura")&&action.equals("aura.go")&&blocks.stream().anyMatch(v->v.type().equals("aura")))continue;
+                        if(pageId.equals("insurance")&&action.equals("ins.preview")&&blocks.stream().anyMatch(v->v.type().equals("insurance")))continue;
                         if(menuSearch() && (action.equals("music.search")||action.equals("ms.retry")||action.equals("music.id")))continue;
                         if(model.has("trail") && action.equals("list.back") && string(b,"label","").contains("← 返回")) continue;
                         int bx=x+(i%cols)*(cellW+gap),by=cursor+(i/cols)*(cellH+gap);
@@ -565,8 +753,17 @@ public final class EcosUiScreen extends Screen {
                                 g.drawString(font,fit(string(b,"hint",""),cellW-16),bx+8,by+37,doc.muted,false);
                                 if(cellW>=26) g.drawString(font,">",bx+cellW-12,by+8,doc.accent,false);
                             } else {
-                                g.drawString(font,fit(string(b,"label",""),cellW-24),bx+8,by+7,doc.ink,false);
-                                g.drawString(font,fit(string(b,"hint",""),cellW-16),bx+8,by+21,doc.muted,false);
+                                int pad=8;
+                                String avatar=string(b,"avatar","");
+                                if(!avatar.isBlank()&&cellW>=66){
+                                    try{
+                                        var conn=Minecraft.getInstance().getConnection();
+                                        var info=conn==null?null:conn.getPlayerInfo(UUID.fromString(avatar));
+                                        if(info!=null){net.minecraft.client.gui.components.PlayerFaceRenderer.draw(g,info.getSkin(),bx+7,by+6,22);pad=35;}
+                                    }catch(RuntimeException ignored){}
+                                }
+                                g.drawString(font,fit(string(b,"label",""),cellW-pad-16),bx+pad,by+7,doc.ink,false);
+                                g.drawString(font,fit(string(b,"hint",""),cellW-pad-8),bx+pad,by+21,doc.muted,false);
                                 if(cellW>=26) g.drawString(font,">",bx+cellW-12,by+7,doc.accent,false);
                             }
                             if(!action.isBlank()) addClipped(z,contentX,contentY,contentW,contentH);
@@ -574,6 +771,7 @@ public final class EcosUiScreen extends Screen {
                         i++;
                     }
                     if(i==0) {
+                        if(pageId.equals("checkin")&&model.has("calendar"))continue;
                         if(block.include().isEmpty() && block.exclude().isEmpty()) {
                             if(draw) g.drawString(font,fit(doc.empty,w),x,cursor,doc.muted,false);
                             cursor+=18;
@@ -652,6 +850,9 @@ public final class EcosUiScreen extends Screen {
     }
     private void activate(Zone z) {
         if(!inputReady || closing!=0) return;
+        if(z.action.equals("$aura")){selectedAura=z.raw;return;}
+        if(z.action.equals("$auraPrev")){auraPage=Math.max(0,auraPage-1);return;}
+        if(z.action.equals("$auraNext")){auraPage++;return;}
         if(z.action.equals("$search")){submitSearch();return;}
         if(z.action.equals("$searchMode")){if(!searchBusy){idMode=!idMode;search.setValue("");search.setHint(Component.literal(idMode?"歌曲 ID":"歌曲或歌手"));search.setFocused(true);}return;}
         if(z.action.equals("$close") || z.action.equals("close")) onClose();

@@ -89,6 +89,7 @@ public final class UiClient {
         o.addProperty("menuSearch", true);
         o.addProperty("adminToast", true);
         o.addProperty("districtEditor", true);
+        o.addProperty("workspaceUi", true);
         send(o);
         LOG.info("ECOS UI HELLO sent, cached uiVersion={}", UiCache.version());
     }
@@ -109,6 +110,7 @@ public final class UiClient {
                 case "HUD_CLEAR" -> EcosHud.clear();
                 case "DISTRICT_DRAFT" -> {if(active())DistrictOverlay.accept(o);}
                 case "MUSIC_STATE" -> { if(active()) EcosMusic.accept(o); }
+                case "TICKER" -> {if(Minecraft.getInstance().screen instanceof EcosUiScreen screen)screen.ticker(UiDocument.array(o,"ticker"));}
                 case "SEARCH_STATUS" -> {
                     if(Minecraft.getInstance().screen instanceof EcosUiScreen screen)
                         screen.searchStatus(UiDocument.string(o,"message",""),UiDocument.flag(o,"busy",false));
