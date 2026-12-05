@@ -38,6 +38,7 @@ public final class UiClient {
     private static String transfer;
     private static String[] chunks;
     private static String pendingVersion;
+    private static String pendingSequence;
 
     @SubscribeEvent
     public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
@@ -73,10 +74,13 @@ public final class UiClient {
         transfer = null;
         chunks = null;
         pendingVersion = null;
+        pendingSequence = null;
         EcosHud.clear(); EcosMusic.clear(); DistrictOverlay.clear();
     }
 
     private static void sendHello() {
+        var server=Minecraft.getInstance().getCurrentServer();
+        UiCache.selectServer(server==null?"local":server.ip.trim().toLowerCase(java.util.Locale.ROOT));
         helloSent = true;
         JsonObject o = new JsonObject();
         o.addProperty("t", "HELLO");
@@ -128,6 +132,11 @@ public final class UiClient {
         String mode = o.has("mode") ? o.get("mode").getAsString() : "plugin";
         int protocol = o.has("protocol") ? o.get("protocol").getAsInt() : 0;
         allowed = !failed && "auto".equals(mode) && protocol == EcosUi.PROTOCOL;
+        if(allowed&&UiCache.version().equals(UiDocument.string(o,"uiVersion",""))&&!UiCache.version().isBlank()){
+            UiCache.save(UiCache.version(),UiCache.definition(),UiDocument.string(o,"revision",""));
+            EcosHud.reload();
+            if(Minecraft.getInstance().screen instanceof EcosUiScreen screen)screen.reloadDefinition();
+        }
         if (o.has("error")) say(o.get("error").getAsString());
         if (!allowed) { EcosHud.clear(); EcosMusic.clear(); DistrictOverlay.clear(); closeScreen(); }
         LOG.info("ECOS UI mode={} allowed={} uiVersion={}", mode, allowed,
@@ -137,6 +146,7 @@ public final class UiClient {
     private static void onDefBegin(JsonObject o) {
         transfer = o.has("transfer") ? o.get("transfer").getAsString() : null;
         pendingVersion = o.has("version") ? o.get("version").getAsString() : "";
+        pendingSequence=UiDocument.string(o,"revision","");
         int total = o.has("total") ? o.get("total").getAsInt() : 0;
         chunks = allowed && total > 0 && total <= 64 ? new String[total] : null;
         if(chunks!=null) EcosHud.syncBegin(total);
@@ -180,7 +190,8 @@ public final class UiClient {
                     .getAsJsonObject();
             int schema = def.has("schema") ? def.get("schema").getAsInt() : 1;
             if (schema < 1 || schema > 2) throw new IllegalArgumentException("Unsupported UI schema " + schema);
-            UiCache.save(pendingVersion, def);
+            new UiDocument(def);
+            UiCache.save(pendingVersion, def, pendingSequence);
             EcosHud.reload();
             EcosHud.syncDone();
             LOG.info("ECOS UI 定义已更新到版本 {}", pendingVersion);

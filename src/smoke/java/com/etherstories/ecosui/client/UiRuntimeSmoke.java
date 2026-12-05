@@ -8,9 +8,13 @@ import java.nio.file.Path;
 /** Runs without a game instance; checks the document and motion contract. */
 public final class UiRuntimeSmoke {
     public static void main(String[] args) throws Exception {
-        check(DefinitionRevision.format("00000001abcdffff").equals("00000.00001.43981.65535"),"definition revision");
-        check(!DefinitionRevision.format("00000001abcdfffe").equals(DefinitionRevision.format("00000001abcdffff")),"definition change");
-        check(DefinitionRevision.format("").equals("—")&&DefinitionRevision.format("invalid").equals("—"),"unknown definition revision");
+        var applied=java.time.LocalDate.of(2026,12,5);
+        var later=applied.plusDays(1);
+        check(DefinitionRevision.format("1024",applied).equals("051226.1024"),"local application date");
+        check(DefinitionRevision.appliedDate("a","1024",applied,"a","1024",later).equals(applied),"unchanged revision retains date");
+        check(DefinitionRevision.appliedDate("a","1024",applied,"a","1025",later).equals(later),"new revision receives local date");
+        check(DefinitionRevision.appliedDate("a","1024",applied,"b","1024",later).equals(later),"changed definition receives local date");
+        check(DefinitionRevision.format("",applied).equals("—")&&DefinitionRevision.format("invalid",applied).equals("—"),"unknown definition revision");
         UiDocument fallback = new UiDocument(new JsonObject());
         check(fallback.blocks("unknown").size()==3,"fallback template");
         UiDocument doc = new UiDocument(JsonParser.parseString("""

@@ -9,60 +9,64 @@ import net.neoforged.fml.loading.FMLPaths;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.util.HexFormat;
 
-/**
- * 客户端 UI 定义缓存。
- * 服务端 ui.json 的内容哈希作为版本；进服时只上传版本，服务端发现不一致才下发完整定义。
- */
+/** Definition cache and local application date, isolated by server address. */
 public final class UiCache {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("ecos-ui-cache.json");
+    private static final Gson GSON=new GsonBuilder().setPrettyPrinting().create();
+    private static final Path DIR=FMLPaths.CONFIGDIR.get().resolve("ecos-ui-cache");
+    private static String source="";
+    private static Path file;
+    private static String version="",sequence="";
+    private static LocalDate applied;
+    private static JsonObject definition=new JsonObject();
 
-    private static String version = "";
-    private static JsonObject definition = new JsonObject();
-
-    static {
-        load();
+    static synchronized void selectServer(String address){
+        if(file!=null&&source.equals(address))return;
+        source=address;
+        version="";sequence="";applied=null;definition=new JsonObject();file=null;
+        try{
+            String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(address.getBytes(StandardCharsets.UTF_8)));
+            file=DIR.resolve(key+".json");
+            if(!Files.isRegularFile(file))return;
+            JsonObject root=JsonParser.parseString(Files.readString(file,StandardCharsets.UTF_8)).getAsJsonObject();
+            if(!root.has("definition")||!root.get("definition").isJsonObject())return;
+            String hash=UiDocument.string(root,"version","");
+            if(!hash.matches("[0-9a-f]{16}"))return;
+            JsonObject def=root.getAsJsonObject("definition");
+            new UiDocument(def);
+            version=hash;definition=def;
+            String savedSequence=UiDocument.string(root,"sequence","");
+            if(DefinitionRevision.valid(savedSequence)){
+                try{applied=LocalDate.parse(UiDocument.string(root,"appliedDate",""));sequence=savedSequence;}
+                catch(RuntimeException ignored){sequence="";applied=null;}
+            }
+        }catch(Exception ex){version="";sequence="";applied=null;definition=new JsonObject();}
     }
-
-    public static synchronized String version() {
-        return version;
+    public static synchronized String version(){return version;}
+    public static synchronized JsonObject definition(){return definition;}
+    public static synchronized String revision(){return DefinitionRevision.format(sequence,applied);}
+    public static synchronized void save(String hash,JsonObject def,String nextSequence){
+        if(!DefinitionRevision.valid(nextSequence))nextSequence="";
+        LocalDate nextDate=DefinitionRevision.appliedDate(version,sequence,applied,hash,nextSequence,LocalDate.now());
+        version=hash;definition=def;sequence=nextSequence;applied=nextDate;
+        persist();
     }
-
-    public static synchronized JsonObject definition() {
-        return definition;
+    private static void persist(){
+        if(file==null)return;
+        JsonObject root=new JsonObject();
+        root.addProperty("version",version);root.add("definition",definition);
+        root.addProperty("sequence",sequence);
+        if(applied!=null)root.addProperty("appliedDate",applied.toString());
+        try{
+            Files.createDirectories(DIR);
+            Path temp=file.resolveSibling(file.getFileName()+".tmp");
+            Files.writeString(temp,GSON.toJson(root),StandardCharsets.UTF_8);
+            try{Files.move(temp,file,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
+            catch(java.nio.file.AtomicMoveNotSupportedException ex){Files.move(temp,file,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
+        }catch(Exception ex){org.slf4j.LoggerFactory.getLogger("ecos-ui").warn("无法保存界面定义缓存",ex);}
     }
-
-    public static synchronized void save(String newVersion, JsonObject def) {
-        version = newVersion == null ? "" : newVersion;
-        definition = def == null ? new JsonObject() : def;
-        JsonObject root = new JsonObject();
-        root.addProperty("version", version);
-        root.add("definition", definition);
-        try {
-            Files.createDirectories(FILE.getParent());
-            Path temp = FILE.resolveSibling(FILE.getFileName() + ".tmp");
-            Files.writeString(temp, GSON.toJson(root), StandardCharsets.UTF_8);
-            try { Files.move(temp, FILE, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
-            catch (java.nio.file.AtomicMoveNotSupportedException ex) { Files.move(temp, FILE, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static synchronized void load() {
-        try {
-            if (!Files.isRegularFile(FILE)) return;
-            JsonObject root = JsonParser.parseString(Files.readString(FILE, StandardCharsets.UTF_8))
-                    .getAsJsonObject();
-            version = root.has("version") ? root.get("version").getAsString() : "";
-            if (root.has("definition") && root.get("definition").isJsonObject())
-                definition = root.getAsJsonObject("definition");
-        } catch (Throwable ignored) {
-            version = "";
-            definition = new JsonObject();
-        }
-    }
-
-    private UiCache() {
-    }
+    private UiCache(){}
 }

@@ -1,17 +1,22 @@
 package com.etherstories.ecosui.client;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-/** Lossless, dotted decimal representation of the negotiated definition fingerprint. */
+/** Local application date plus the server's cumulative publication number. */
 final class DefinitionRevision {
-    private DefinitionRevision() {}
-
-    static String format(String hash) {
-        if (hash == null || !hash.matches("[0-9a-fA-F]{16}")) return "—";
-        return String.format(Locale.ROOT, "%05d.%05d.%05d.%05d",
-                Integer.parseInt(hash.substring(0, 4), 16),
-                Integer.parseInt(hash.substring(4, 8), 16),
-                Integer.parseInt(hash.substring(8, 12), 16),
-                Integer.parseInt(hash.substring(12, 16), 16));
+    private static final DateTimeFormatter DATE=DateTimeFormatter.ofPattern("ddMMyy",Locale.ROOT);
+    private DefinitionRevision(){}
+    static boolean valid(String sequence){
+        try{return sequence!=null&&sequence.matches("[1-9][0-9]{0,18}")&&Long.parseLong(sequence)>0;}
+        catch(NumberFormatException ex){return false;}
+    }
+    static String format(String sequence,LocalDate applied){
+        return valid(sequence)&&applied!=null?DATE.format(applied)+"."+sequence:"—";
+    }
+    static LocalDate appliedDate(String oldHash,String oldSequence,LocalDate oldDate,String hash,String sequence,LocalDate today){
+        if(!valid(sequence))return null;
+        return oldDate!=null&&hash.equals(oldHash)&&sequence.equals(oldSequence)?oldDate:today;
     }
 }
