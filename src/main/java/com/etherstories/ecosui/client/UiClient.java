@@ -86,6 +86,7 @@ public final class UiClient {
         o.addProperty("hud", true);
         o.addProperty("workspace", true);
         o.addProperty("music", true);
+        o.addProperty("menuSearch", true);
         send(o);
         LOG.info("ECOS UI HELLO sent, cached uiVersion={}", UiCache.version());
     }
@@ -105,6 +106,10 @@ public final class UiClient {
                 case "HUD_EVENT" -> { if(active()) EcosHud.event(o); }
                 case "HUD_CLEAR" -> EcosHud.clear();
                 case "MUSIC_STATE" -> { if(active()) EcosMusic.accept(o); }
+                case "SEARCH_STATUS" -> {
+                    if(Minecraft.getInstance().screen instanceof EcosUiScreen screen)
+                        screen.searchStatus(UiDocument.string(o,"message",""),UiDocument.flag(o,"busy",false));
+                }
                 default -> { }
             }
         } catch (Throwable t) {

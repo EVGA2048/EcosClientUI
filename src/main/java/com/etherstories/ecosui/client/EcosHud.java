@@ -4,6 +4,8 @@ import com.etherstories.ecosui.EcosUi;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
@@ -20,6 +22,9 @@ import static com.etherstories.ecosui.client.UiDocument.*;
 public final class EcosHud {
     private record Notice(String kind,String title,String body,boolean online,long start,int duration) {}
     private static final ArrayDeque<Notice> queue=new ArrayDeque<>();
+    private static final SystemToast.SystemToastId FRIEND=new SystemToast.SystemToastId(3600);
+    private static final SystemToast.SystemToastId MAIL=new SystemToast.SystemToastId(3600);
+    private static final SystemToast.SystemToastId SYNC=new SystemToast.SystemToastId(3000);
     private static UiDocument doc=new UiDocument(UiCache.definition());
     private static String region="",world="";
     private static int unread=-1,ping=-1,received=0,total=0;
@@ -36,6 +41,8 @@ public final class EcosHud {
     }
     static void clear() {
         queue.clear(); region=world=""; unread=ping=-1; stateKnown=false;
+        var toasts=Minecraft.getInstance().getToasts();
+        SystemToast.forceHide(toasts,FRIEND);SystemToast.forceHide(toasts,MAIL);SystemToast.forceHide(toasts,SYNC);
         received=total=0; syncStart=syncComplete=lastFrame=0; syncDisplayed=0;
     }
     static String region() { return region; }
@@ -61,6 +68,11 @@ public final class EcosHud {
     }
     private static void notice(String kind,String title,String body,boolean online) {
         if(!doc.hudKind(kind) || body.isBlank()) return;
+        if(!kind.equals("region")){
+            SystemToast.add(Minecraft.getInstance().getToasts(),kind.equals("mail")?MAIL:FRIEND,
+                    Component.literal(title),Component.literal(body));
+            return;
+        }
         long now=System.nanoTime();
         queue.removeIf(n->n.start+n.duration*1_000_000L<=now || (kind.equals("region") && n.kind.equals(kind))
                 || (kind.equals("mail") && n.kind.equals(kind)) || (kind.equals("friends") && n.kind.equals(kind) && n.body.equals(body)));
@@ -69,12 +81,20 @@ public final class EcosHud {
     }
     static void syncBegin(int count) {
         received=0;total=count;syncStart=System.nanoTime();syncComplete=0;syncDisplayed=0;
+        syncToast(false);
     }
-    static void syncChunk(int count) {received=Math.min(count,total);}
+    static void syncChunk(int count) {received=Math.min(count,total);syncToast(false);}
     static void syncDone() {
-        if(total>0) {received=total;syncComplete=System.nanoTime();}
+        if(total>0) {received=total;syncComplete=System.nanoTime();syncToast(true);}
     }
-    static void syncAbort() {received=total=0;syncStart=syncComplete=0;syncDisplayed=0;}
+    static void syncAbort() {received=total=0;syncStart=syncComplete=0;syncDisplayed=0;SystemToast.forceHide(Minecraft.getInstance().getToasts(),SYNC);}
+    private static void syncToast(boolean complete){
+        if(!doc.hudKind("sync")||total<=0)return;
+        int percent=complete?100:Math.min(99,100*received/total);
+        SystemToast.addOrUpdate(Minecraft.getInstance().getToasts(),SYNC,
+                Component.literal(complete?doc.hudLabel("synced","界面定义已同步"):doc.hudLabel("sync","数据同步")),
+                Component.literal(percent+"%"));
+    }
     @SubscribeEvent public static void renderGame(RenderGuiEvent.Post event) {
         Minecraft mc=Minecraft.getInstance();
         if(mc.player==null || mc.options.hideGui || mc.screen!=null || !UiClient.active()) return;
@@ -87,24 +107,6 @@ public final class EcosHud {
         queue.removeIf(n->n.start+n.duration*1_000_000L<=now);
         int margin=doc.hudMargin;
         int y=terminal?Math.max(margin,height-margin-38):margin;
-        if(total>0 && doc.hudKind("sync")) {
-            if((syncComplete>0 && now-syncComplete>1_300_000_000L)
-                    || (syncComplete==0 && now-syncStart>15_000_000_000L)) syncAbort();
-            else {
-                int w=Math.min(188,width-2*margin),x=width-margin-w;
-                if(w>=70) {
-                    String label=syncComplete>0?doc.hudLabel("synced","界面定义已同步"):doc.hudLabel("sync","同步界面定义");
-                    panel(g,x,y,w,32,doc.accent);
-                    g.drawString(font,fit(font,label,w-45),x+7,y+6,doc.ink,false);
-                    int percent=syncComplete>0?100:Math.min(99,100*received/Math.max(1,total));
-                    String p=percent+"%";
-                    g.drawString(font,p,x+w-7-font.width(p),y+6,doc.accent,false);
-                    syncDisplayed=Motion.approach(syncDisplayed,syncComplete>0?1:Math.min(.99,received/(double)Math.max(1,total)),dt,90);
-                    segments(g,x+7,y+21,w-14,5,syncDisplayed,doc.accent,doc.line);
-                    y+=terminal?-37:37;
-                }
-            }
-        }
         Iterator<Notice> it=queue.descendingIterator();
         while(it.hasNext()) {
             Notice n=it.next();
@@ -114,7 +116,7 @@ public final class EcosHud {
             double leave=Motion.ease(doc.hudMotion==0?0:Math.max(0,age-(n.duration-doc.hudMotion))/doc.hudMotion);
             int w=Math.min(Math.max(122,Math.max(font.width(n.title),font.width(n.body))+40),Math.min(208,width-2*margin));
             if(w<65) continue;
-            int x=width-margin-w+(int)Math.round((1-enter+leave)*(w+margin));
+            int x=margin-(int)Math.round((1-enter+leave)*(w+margin));
             int color=n.kind.equals("friends")&&!n.online?doc.muted:doc.accent;
             panel(g,x,y,w,32,color);
             ItemStack icon=switch(n.kind) {

@@ -36,7 +36,7 @@ public final class UiRuntimeSmoke {
         check(Math.abs(split-Motion.approach(0,100,16,100))<1e-8,"frame rate independence");
         if(args.length>0) {
             UiDocument server=new UiDocument(JsonParser.parseString(Files.readString(Path.of(args[0]))).getAsJsonObject());
-            check(server.navigation.equals("bookmarks") && server.bookmarkPull==9 && server.profileFields.size()==8,"workspace config");
+            check(server.navigation.equals("bookmarks") && server.bookmarkPull==9 && server.profileFields.contains("mcmmo"),"workspace config");
             check(server.etharia && server.musicEnabled && server.musicHome,"Etharia music style");
             check(server.blocks("music").stream().anyMatch(b->b.type().equals("music")),"music page");
             check(server.blocks("home-screen").stream().anyMatch(b->b.type().equals("music")),"home music block");

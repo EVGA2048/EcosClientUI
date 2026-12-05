@@ -3,6 +3,7 @@ package com.etherstories.ecosui.client;
 import com.google.gson.*;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -35,6 +36,19 @@ public final class EcosUiScreen extends Screen {
     private final Map<String,Double> scrollMemory = new HashMap<>();
     private String focused="";
     private boolean keyboard=false;
+    private EditBox search;
+    private boolean searchVisible, searchBusy, idMode;
+    private String searchMessage="";
+    private long searchSent;
+    private boolean menuSearch(){return flag(model,"menuSearch",false);}
+    void searchStatus(String message,boolean busy){if(!menuSearch())return;searchMessage=message;searchBusy=busy;if(!busy)searchSent=0;}
+    private void submitSearch(){
+        if(search==null||searchBusy)return;
+        String query=search.getValue().trim();
+        if(query.isBlank())return;
+        searchBusy=true;searchSent=System.nanoTime();searchMessage=idMode?"提交中":"搜索中";
+        UiClient.sendAction(idMode?"music.id":pageId.equals("music-search")?"ms.retry":"music.search",query);
+    }
 
     public EcosUiScreen(JsonObject model) {
         super(Component.literal("ECOS"));
@@ -51,7 +65,8 @@ public final class EcosUiScreen extends Screen {
             pageDirection=returning?-1:after>before?1:tabIndex(next,page)>=tabIndex(model,pageId)?1:-1;
             if(scrollMemory.size()>64) scrollMemory.clear();
             scrollMemory.put(pageId,targetScroll);
-            pageId=page; blocks=doc.blocks(page); pageChanged=System.nanoTime();
+            pageId=page; blocks=doc.blocks(page);
+            if(search!=null)search.setFocused(false);search=null;searchVisible=false;searchBusy=false;searchMessage="";idMode=false; pageChanged=System.nanoTime();
             scroll=targetScroll=returning?scrollMemory.getOrDefault(page,0.0):0; hover.clear(); focused="";
         }
         model=next; zones.clear();
@@ -81,7 +96,8 @@ public final class EcosUiScreen extends Screen {
         Motion.WindowFrame animation=Motion.window(timeline,doc.sequenceOpen);
         inputReady=closing==0 && progress>=1;
         double show=animation.backdrop();
-        zones.clear();
+        zones.clear();searchVisible=false;
+        if(searchBusy && searchSent>0 && now-searchSent>20_000_000_000L){searchBusy=false;searchMessage="请求超时";}
         if(width<20 || height<20) return;
         g.fill(0,0,width,height,((int)(show*132)<<24)|(doc.backdrop&0xffffff));
         int w=Math.min(doc.maxWidth,Math.max(1,width-24));
@@ -404,6 +420,7 @@ public final class EcosUiScreen extends Screen {
 
     private int layout(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
         int cursor=y;
+        if(menuSearch())cursor+=drawSearch(g,x,cursor,w,mx,my,draw);
         for(UiDocument.Block block:blocks) {
             if(!block.label().isEmpty() && !block.type().equals("label")) {
                 if(draw) g.drawString(font,fit(block.label(),w),x,cursor,doc.muted,false);
@@ -443,6 +460,7 @@ public final class EcosUiScreen extends Screen {
                         JsonObject b=e.getAsJsonObject();
                         String action=string(b,"action",""),raw=string(b,"raw","");
                         if(!block.matches(action)) continue;
+                        if(menuSearch() && (action.equals("music.search")||action.equals("ms.retry")||action.equals("music.id")))continue;
                         if(model.has("trail") && action.equals("list.back") && string(b,"label","").contains("← 返回")) continue;
                         int bx=x+(i%cols)*(cellW+gap),by=cursor+(i/cols)*(cellH+gap);
                         Zone z=new Zone(bx,by,cellW,cellH,action,raw,action+"\u0000"+raw);
@@ -486,6 +504,34 @@ public final class EcosUiScreen extends Screen {
         }
         return cursor-y;
     }
+    private int drawSearch(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw){
+        if(w<80)return 0;
+        if(!draw)return 40;
+        if(y<contentY||y+24>contentY+contentH)return 40;
+        int buttonW=38,modeW=pageId.equals("music")?30:0;
+        int fieldW=Math.max(16,w-buttonW-modeW-8);
+        if(search==null){
+            search=new EditBox(font,x,y,fieldW,22,Component.literal("搜索歌曲"));
+            search.setMaxLength(100);search.setValue(string(model,"query",""));
+            search.setHint(Component.literal("歌曲或歌手"));
+        }
+        search.setX(x);search.setY(y);search.setWidth(fieldW);
+        search.setEditable(!searchBusy);searchVisible=true;
+        search.render(g,mx,my,0);
+        Zone submit=new Zone(x+fieldW+4,y,buttonW,22,"$search","","$search");
+        g.fill(submit.x,submit.y,submit.x+submit.w,submit.y+submit.h,doc.accent);
+        g.drawString(font,fit(idMode?"点歌":"搜索",buttonW-8),submit.x+5,y+7,doc.surface,false);
+        addClipped(submit,contentX,contentY,contentW,contentH);
+        if(modeW>0){
+            Zone mode=new Zone(x+w-modeW,y,modeW,22,"$searchMode","","$searchMode");
+            g.fill(mode.x,mode.y,mode.x+mode.w,mode.y+mode.h,doc.rail);
+            g.drawString(font,idMode?"歌名":"ID",mode.x+5,y+7,doc.ink,false);
+            addClipped(mode,contentX,contentY,contentW,contentH);
+        }
+        if(!searchMessage.isBlank())g.drawString(font,fit(searchMessage,w),x,y+27,doc.muted,false);
+        return 40;
+    }
+
     private int wrap(GuiGraphics g,String s,int x,int y,int w,int color,boolean draw) {
         for(FormattedCharSequence line:font.split(Component.literal(s),Math.max(1,w))) {
             if(draw) g.drawString(font,line,x,y,color,false);
@@ -512,6 +558,8 @@ public final class EcosUiScreen extends Screen {
         if(button==3 && canBack()) { UiClient.sendAction("nav.back",""); return true; }
         if(button!=0) return false;
         keyboard=false;
+        if(searchVisible && search!=null && search.mouseClicked(x,y,button)){search.setFocused(true);return true;}
+        if(search!=null)search.setFocused(false);
         for(int i=zones.size()-1;i>=0;i--) {
             Zone z=zones.get(i);
             if(z.contains(x,y)) { focused=z.key; activate(z); return true; }
@@ -520,6 +568,8 @@ public final class EcosUiScreen extends Screen {
     }
     private void activate(Zone z) {
         if(!inputReady || closing!=0) return;
+        if(z.action.equals("$search")){submitSearch();return;}
+        if(z.action.equals("$searchMode")){if(!searchBusy){idMode=!idMode;search.setValue("");search.setHint(Component.literal(idMode?"歌曲 ID":"歌曲或歌手"));search.setFocused(true);}return;}
         if(z.action.equals("$close") || z.action.equals("close")) onClose();
         else if(!z.action.isBlank() && !z.action.equals("tab:"+pageId)) UiClient.sendAction(z.action,z.raw);
     }
@@ -533,6 +583,11 @@ public final class EcosUiScreen extends Screen {
     @Override public boolean keyPressed(int key,int scan,int mods) {
         if(closing!=0) return true;
         if(!inputReady) { if(key==256) onClose(); return true; }
+        if(searchVisible && search!=null && search.isFocused()){
+            if(key==257||key==335){submitSearch();return true;}
+            if(key==256||key==258){search.setFocused(false);return true;}
+            if(search.keyPressed(key,scan,mods))return true;
+        }
         if(key==263 && (mods&4)!=0 && canBack()) { UiClient.sendAction("nav.back",""); return true; }
         if(key==258 && !zones.isEmpty()) {
             int current=-1;
@@ -545,6 +600,9 @@ public final class EcosUiScreen extends Screen {
             targetScroll=Math.max(0,Math.min(maxScroll,targetScroll+(key==264?32:key==265?-32:key==267?contentH:-contentH)));return true;
         }
         return super.keyPressed(key,scan,mods);
+    }
+    @Override public boolean charTyped(char c,int mods){
+        return searchVisible&&search!=null&&search.isFocused()&&search.charTyped(c,mods)||super.charTyped(c,mods);
     }
     private boolean canBack() {
         try { return model.has("back") && model.get("back").getAsBoolean(); }
