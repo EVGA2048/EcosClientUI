@@ -38,7 +38,7 @@ public final class UiClient {
     private static String transfer;
     private static String[] chunks;
     private static String pendingVersion;
-    private static String pendingSequence;
+    private static String pendingSequence,pendingPublicationDate;
 
     @SubscribeEvent
     public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
@@ -75,6 +75,7 @@ public final class UiClient {
         chunks = null;
         pendingVersion = null;
         pendingSequence = null;
+        pendingPublicationDate = null;
         EcosHud.clear(); EcosMusic.clear(); DistrictOverlay.clear();
     }
 
@@ -133,7 +134,7 @@ public final class UiClient {
         int protocol = o.has("protocol") ? o.get("protocol").getAsInt() : 0;
         allowed = !failed && "auto".equals(mode) && protocol == EcosUi.PROTOCOL;
         if(allowed&&UiCache.version().equals(UiDocument.string(o,"uiVersion",""))&&!UiCache.version().isBlank()){
-            UiCache.save(UiCache.version(),UiCache.definition(),UiDocument.string(o,"revision",""));
+            UiCache.save(UiCache.version(),UiCache.definition(),UiDocument.string(o,"revision",""),UiDocument.string(o,"publicationDate",""));
             EcosHud.reload();
             if(Minecraft.getInstance().screen instanceof EcosUiScreen screen)screen.reloadDefinition();
         }
@@ -147,6 +148,7 @@ public final class UiClient {
         transfer = o.has("transfer") ? o.get("transfer").getAsString() : null;
         pendingVersion = o.has("version") ? o.get("version").getAsString() : "";
         pendingSequence=UiDocument.string(o,"revision","");
+        pendingPublicationDate=UiDocument.string(o,"publicationDate","");
         int total = o.has("total") ? o.get("total").getAsInt() : 0;
         chunks = allowed && total > 0 && total <= 64 ? new String[total] : null;
         if(chunks!=null) EcosHud.syncBegin(total);
@@ -191,7 +193,7 @@ public final class UiClient {
             int schema = def.has("schema") ? def.get("schema").getAsInt() : 1;
             if (schema < 1 || schema > 2) throw new IllegalArgumentException("Unsupported UI schema " + schema);
             new UiDocument(def);
-            UiCache.save(pendingVersion, def, pendingSequence);
+            UiCache.save(pendingVersion, def, pendingSequence, pendingPublicationDate);
             EcosHud.reload();
             EcosHud.syncDone();
             LOG.info("ECOS UI 定义已更新到版本 {}", pendingVersion);

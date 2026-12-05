@@ -10,11 +10,14 @@ public final class UiRuntimeSmoke {
     public static void main(String[] args) throws Exception {
         var applied=java.time.LocalDate.of(2026,12,5);
         var later=applied.plusDays(1);
-        check(DefinitionRevision.format("1024",applied).equals("051226.1024"),"local application date");
+        check(DefinitionRevision.format("1025",later,applied).equals("061226.1025.0512"),"local application date");
         check(DefinitionRevision.appliedDate("a","1024",applied,"a","1024",later).equals(applied),"unchanged revision retains date");
         check(DefinitionRevision.appliedDate("a","1024",applied,"a","1025",later).equals(later),"new revision receives local date");
         check(DefinitionRevision.appliedDate("a","1024",applied,"b","1024",later).equals(later),"changed definition receives local date");
-        check(DefinitionRevision.format("",applied).equals("—")&&DefinitionRevision.format("invalid",applied).equals("—"),"unknown definition revision");
+        check(DefinitionRevision.format("",applied,applied).equals("—")&&DefinitionRevision.format("invalid",applied,applied).equals("—"),"unknown definition revision");
+        check(DefinitionRevision.format("1025",later,null).equals("061226.1025.----"),"missing publication date");
+        check(DefinitionRevision.parseDate("2026-02-30")==null,"invalid publication date");
+        check(DefinitionRevision.format("1026",java.time.LocalDate.of(2027,1,2),java.time.LocalDate.of(2026,12,31)).equals("020127.1026.3112"),"cross-year revision");
         UiDocument fallback = new UiDocument(new JsonObject());
         check(fallback.blocks("unknown").size()==3,"fallback template");
         UiDocument doc = new UiDocument(JsonParser.parseString("""

@@ -20,13 +20,13 @@ public final class UiCache {
     private static String source="";
     private static Path file;
     private static String version="",sequence="";
-    private static LocalDate applied;
+    private static LocalDate applied,published;
     private static JsonObject definition=new JsonObject();
 
     static synchronized void selectServer(String address){
         if(file!=null&&source.equals(address))return;
         source=address;
-        version="";sequence="";applied=null;definition=new JsonObject();file=null;
+        version="";sequence="";applied=null;published=null;definition=new JsonObject();file=null;
         try{
             String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(address.getBytes(StandardCharsets.UTF_8)));
             file=DIR.resolve(key+".json");
@@ -40,18 +40,19 @@ public final class UiCache {
             version=hash;definition=def;
             String savedSequence=UiDocument.string(root,"sequence","");
             if(DefinitionRevision.valid(savedSequence)){
-                try{applied=LocalDate.parse(UiDocument.string(root,"appliedDate",""));sequence=savedSequence;}
+                try{applied=LocalDate.parse(UiDocument.string(root,"appliedDate",""));sequence=savedSequence;published=DefinitionRevision.parseDate(UiDocument.string(root,"publicationDate",""));}
                 catch(RuntimeException ignored){sequence="";applied=null;}
             }
-        }catch(Exception ex){version="";sequence="";applied=null;definition=new JsonObject();}
+        }catch(Exception ex){version="";sequence="";applied=null;published=null;definition=new JsonObject();}
     }
     public static synchronized String version(){return version;}
     public static synchronized JsonObject definition(){return definition;}
-    public static synchronized String revision(){return DefinitionRevision.format(sequence,applied);}
-    public static synchronized void save(String hash,JsonObject def,String nextSequence){
+    public static synchronized String revision(){return DefinitionRevision.format(sequence,applied,published);}
+    public static synchronized void save(String hash,JsonObject def,String nextSequence,String publicationDate){
         if(!DefinitionRevision.valid(nextSequence))nextSequence="";
         LocalDate nextDate=DefinitionRevision.appliedDate(version,sequence,applied,hash,nextSequence,LocalDate.now());
-        version=hash;definition=def;sequence=nextSequence;applied=nextDate;
+        LocalDate nextPublished=DefinitionRevision.parseDate(publicationDate);
+        version=hash;definition=def;sequence=nextSequence;applied=nextDate;published=nextPublished;
         persist();
     }
     private static void persist(){
@@ -60,6 +61,7 @@ public final class UiCache {
         root.addProperty("version",version);root.add("definition",definition);
         root.addProperty("sequence",sequence);
         if(applied!=null)root.addProperty("appliedDate",applied.toString());
+        if(published!=null)root.addProperty("publicationDate",published.toString());
         try{
             Files.createDirectories(DIR);
             Path temp=file.resolveSibling(file.getFileName()+".tmp");
