@@ -1,4 +1,4 @@
-# ECOS Client UI · 0.2.0
+# ECOS Client UI · 0.3.0
 
 ES² 9.5.0 / Loose Screw — 客户端声明式终端运行时。NeoForge 1.21.1 / Java 21。
 
@@ -31,7 +31,7 @@ ES2UniPlugin
 | window | maxWidth / maxHeight（GUI 逻辑像素） |
 | shell | brand / caption / navigation (rail 或 top) / railWidth / gap |
 | motion | open / close / page / hover / scroll（毫秒，0 禁用） |
-| labels | close / empty |
+| labels | close / back / empty |
 | navigationCodes | 页签 ID 到编号的映射 |
 | templates.default | 通用页面区块序列 |
 | templates.pages | 页 ID 到区块序列，覆盖默认模板 |
@@ -39,9 +39,9 @@ ES2UniPlugin
 区块类型：heading（绑定 title/subtitle）、text（绑定 text）、actions（绑定 buttons）、
 label（静态文本）、divider（分隔线）、space（留白）。
 区块可设置 label；actions 支持 columns 1–4、include/exclude（筛选服务端已有 action ID）；
-space/divider 支持 size。屏幕变窄时自动减少列数。未知类型忽略，无有效区块时使用内置模板。
+actions 的 style 可为 list 或 launcher（应用启动网格）；space/divider 支持 size。屏幕变窄时自动减少列数。未知类型忽略，无有效区块时使用内置模板。
 
-例如把概览改成列表并关闭页切换：
+例如把首页改成列表并关闭页切换：
 
 ```json
 {
@@ -50,11 +50,11 @@ space/divider 支持 size。屏幕变窄时自动减少列数。未知类型忽�
   "templates": {
     "default": [{"type":"heading"},{"type":"text"},{"type":"actions","columns":2}],
     "pages": {
-      "overview": [
+      "home-screen": [
         {"type":"heading"},
-        {"type":"actions","label":"常用功能","columns":1,"include":["checkin","mail"]},
+        {"type":"actions","label":"常用功能","columns":1,"include":["app:wallet-app","app:contacts-app"]},
         {"type":"text"},
-        {"type":"actions","columns":2,"exclude":["checkin","mail"]}
+        {"type":"actions","columns":2,"exclude":["app:wallet-app","app:contacts-app"]}
       ]
     }
   }
@@ -71,7 +71,7 @@ HELLO / DEF_BEGIN / DEF_CHUNK / DEF_END / SCREEN / ACTION / CLOSE / FAILED 沿�
 ```bash
 ./gradlew build
 # 已下载依赖时可加 --offline
-# build/libs/ecos-ui-0.2.0.jar
+# build/libs/ecos-ui-0.3.0.jar
 ./gradlew uiSmoke -PuiDefinition=../ES2UniPlugin/src/main/resources/ui.json
 ```
 
@@ -84,6 +84,15 @@ uiSmoke 验证文档解析、动作分组、参数范围、动画端点与帧率
 
 ## Scope
 
-0.2.0 是首个重制预览：原生 Minecraft 渲染的受限声明式 UI，而非 Chromium / HTML / CSS / JS 引擎。
+0.3.0 是系统层级重制预览：原生 Minecraft 渲染的受限声明式 UI，而非 Chromium / HTML / CSS / JS 引擎。
 现有原版 GUI 动作继续打开服务端箱子 GUI；富文本表单、图标、数据图表、完整自由嵌套布局暂未实现。
 已支持的文档属性和业务数据无需频繁更新模组；新增运行时组件或协议能力时才需要客户端更新。
+
+## Navigation shell (0.3.0)
+
+服务端 SCREEN 可选字段：trail（有序 id/label 对象）、root（当前全局入口 ID）、
+back（是否显示返回按钮）、tabs[].count（未读数）。客户端不认识具体业务路由。
+返回按钮、Alt+Left、鼠标后退键发送 nav.back，由服务器维护历史。
+返回时恢复本地滚动位置，进入时按方向过渡；兼容无 trail 的旧 SCREEN。
+应用启动器由 actions/style=launcher 描述，不在客户端硬编码任何应用。
+全局首页 / 收件箱 / 账户及各应用入口由服务端定义。

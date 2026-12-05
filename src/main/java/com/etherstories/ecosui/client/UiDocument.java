@@ -6,14 +6,14 @@ import java.util.List;
 
 /** Versioned, inert UI document. No scripts, network requests or client commands. */
 final class UiDocument {
-    record Block(String type, String label, int columns, int size, List<String> include, List<String> exclude) {
+    record Block(String type, String label, int columns, int size, String style, List<String> include, List<String> exclude) {
         boolean matches(String action) {
             return (include.isEmpty() || include.contains(action)) && !exclude.contains(action);
         }
     }
     final int accent, surface, rail, ink, muted, line, hover, backdrop;
     final int maxWidth, maxHeight, railWidth, gap, openMs, pageMs, hoverMs, scrollMs, closeMs;
-    final String brand, caption, close, empty, navigation;
+    final String brand, caption, close, back, empty, navigation;
     private final JsonObject root;
 
     UiDocument(JsonObject root) {
@@ -37,6 +37,7 @@ final class UiDocument {
         brand = string(shell,"brand","ECOS");
         caption = string(shell,"caption","ETHERSTORIES");
         close = string(l,"close","关闭");
+        back = string(l,"back","返回");
         empty = string(l,"empty","暂无内容");
         openMs = integer(m,"open",240,0,800);
         closeMs = integer(m,"close",150,0,600);
@@ -54,12 +55,12 @@ final class UiDocument {
             JsonObject b = item.getAsJsonObject();
             String type = string(b,"type","");
             if (!List.of("heading","text","actions","divider","label","space").contains(type)) continue;
-            out.add(new Block(type,string(b,"label",""),integer(b,"columns",2,1,4),integer(b,"size",8,0,40), strings(b,"include"), strings(b,"exclude")));
+            out.add(new Block(type,string(b,"label",""),integer(b,"columns",2,1,4),integer(b,"size",8,0,40), string(b,"style","list"), strings(b,"include"), strings(b,"exclude")));
         }
         if (out.isEmpty()) {
-            out.add(new Block("heading","",1,0,List.of(),List.of()));
-            out.add(new Block("text","",1,0,List.of(),List.of()));
-            out.add(new Block("actions","",2,0,List.of(),List.of()));
+            out.add(new Block("heading","",1,0,"list",List.of(),List.of()));
+            out.add(new Block("text","",1,0,"list",List.of(),List.of()));
+            out.add(new Block("actions","",2,0,"list",List.of(),List.of()));
         }
         return out;
     }

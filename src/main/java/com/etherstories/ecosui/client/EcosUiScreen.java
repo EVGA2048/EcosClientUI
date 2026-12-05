@@ -21,6 +21,7 @@ public final class EcosUiScreen extends Screen {
     private int maxScroll, navMax, contentX, contentY, contentW, contentH, navX, navY, navW, navH;
     private String pageId;
     private int pageDirection=1;
+    private final Map<String,Double> scrollMemory = new HashMap<>();
     private String focused="";
     private boolean keyboard=false;
 
@@ -34,9 +35,13 @@ public final class EcosUiScreen extends Screen {
         if(next==null || closing!=0) return;
         String page=string(next,"page","");
         if(!page.equals(pageId)) {
-            pageDirection=tabIndex(next,page)>=tabIndex(model,pageId)?1:-1;
+            int before=array(model,"trail").size(), after=array(next,"trail").size();
+            boolean returning=after<before && string(next,"root","").equals(string(model,"root",""));
+            pageDirection=returning?-1:after>before?1:tabIndex(next,page)>=tabIndex(model,pageId)?1:-1;
+            if(scrollMemory.size()>64) scrollMemory.clear();
+            scrollMemory.put(pageId,targetScroll);
             pageId=page; blocks=doc.blocks(page); pageChanged=System.nanoTime();
-            scroll=targetScroll=0; hover.clear(); focused="";
+            scroll=targetScroll=returning?scrollMemory.getOrDefault(page,0.0):0; hover.clear(); focused="";
         }
         model=next; zones.clear();
         if(hover.size()>512) hover.clear();
@@ -89,10 +94,30 @@ public final class EcosUiScreen extends Screen {
         int bodyTop=y+titleH,bodyBottom=Math.max(bodyTop,bottom-footerH);
         navX=x; navY=bodyTop; navW=railW; navH=rail?bodyBottom-bodyTop:Math.min(29,bodyBottom-bodyTop);
         contentX=rail?x+railW+doc.gap:x+doc.gap;
-        contentY=rail?bodyTop+doc.gap:bodyTop+navH+doc.gap;
+        int workspaceTop=rail?bodyTop:bodyTop+navH;
+        boolean breadcrumb=model.has("trail");
+        contentY=workspaceTop+doc.gap+(breadcrumb?22:0);
         contentW=Math.max(1,right-contentX-doc.gap);
         contentH=Math.max(0,bodyBottom-contentY-doc.gap/2);
         drawNav(g,mx,my,rail);
+        if(breadcrumb && contentH>0) {
+            int sy=workspaceTop+4, start=contentX;
+            if(canBack()) {
+                int bw=Math.min(contentW,Math.max(30,font.width(doc.back)+20));
+                Zone back=new Zone(start,sy,bw,20,"nav.back","","shell-back");
+                g.fill(start,sy,start+bw,sy+20,doc.rail);
+                drawZone(g,back,mx,my,false);
+                g.drawString(font,fit("< "+doc.back,bw-8),start+4,sy+6,doc.ink,false);
+                zones.add(back); start+=bw+8;
+            }
+            StringBuilder path=new StringBuilder();
+            for(JsonElement e:array(model,"trail")) if(e.isJsonObject()) {
+                if(!path.isEmpty()) path.append(" / ");
+                path.append(string(e.getAsJsonObject(),"label",""));
+            }
+            g.drawString(font,fit(path.toString(),Math.max(0,contentX+contentW-start)),start,sy+6,doc.muted,false);
+            g.fill(contentX,sy+22,contentX+contentW,sy+23,doc.line);
+        }
         if(contentH>0) {
             int total=layout(null,contentX,contentY,contentW,mx,my,false);
             maxScroll=Math.max(0,total-contentH);
@@ -110,7 +135,7 @@ public final class EcosUiScreen extends Screen {
         } else maxScroll=0;
         g.fill(x,bottom-footerH,right,bottom,doc.rail);
         g.fill(x,bottom-footerH,right,bottom-footerH+1,doc.line);
-        g.drawString(font,fit("ECOS / "+pageId.toUpperCase(Locale.ROOT),w-62),x+8,bottom-12,doc.muted,false);
+        g.drawString(font,fit(doc.brand+" / "+string(model,"title",""),w-62),x+8,bottom-12,doc.muted,false);
         g.drawString(font,"ESC",right-26,bottom-12,doc.muted,false);
         super.render(g,mx,my,partial);
         } finally { g.disableScissor(); }
@@ -121,7 +146,7 @@ public final class EcosUiScreen extends Screen {
         g.fill(navX,navY,navX+navW,navY+navH,doc.rail);
         JsonArray tabs=array(model,"tabs");
         int total=0;
-        for(JsonElement e:tabs) if(e.isJsonObject()) total+=rail?28:Math.max(58,font.width(string(e.getAsJsonObject(),"label",""))+32);
+        for(JsonElement e:tabs) if(e.isJsonObject()) total+=rail?28:Math.max(58,font.width(navLabel(e.getAsJsonObject()))+22+(doc.tabCode(string(e.getAsJsonObject(),"id",""),0).isBlank()?0:22));
         navMax=Math.max(0,total-(rail?navH:navW));
         navTarget=Math.max(0,Math.min(navMax,navTarget));
         navScroll=Math.max(0,Math.min(navMax,Motion.approach(navScroll,navTarget,dt,doc.scrollMs)));
@@ -131,16 +156,17 @@ public final class EcosUiScreen extends Screen {
             for(JsonElement e:tabs) {
                 if(!e.isJsonObject()) continue;
                 JsonObject t=e.getAsJsonObject();
-                String id=string(t,"id",""), label=string(t,"label","");
-                int extent=rail?28:Math.max(58,font.width(label)+32);
+                String id=string(t,"id",""), label=navLabel(t);
+                String code=fit(doc.tabCode(id,index),24);
+                int inset=code.isBlank()?10:30;
+                int extent=rail?28:Math.max(58,font.width(label)+inset+12);
                 Zone z=new Zone(navX+(rail?0:cursor),navY+(rail?cursor:0),rail?navW:extent,rail?extent:navH,"tab:"+id,"","tab:"+id);
-                boolean active=id.equals(pageId);
+                boolean active=id.equals(string(model,"root",pageId));
                 if(z.intersects(navX,navY,navW,navH)) {
                     drawZone(g,z,mx,my,active);
                     if(active) g.fill(z.x,z.y,z.x+(rail?3:z.w),z.y+(rail?z.h:2),doc.accent);
-                    String code=fit(doc.tabCode(id,index),24);
-                    g.drawString(font,code,z.x+8,z.y+9,active?doc.accent:doc.muted,false);
-                    g.drawString(font,fit(label,z.w-35),z.x+30,z.y+9,doc.ink,false);
+                    if(!code.isBlank()) g.drawString(font,code,z.x+8,z.y+9,active?doc.accent:doc.muted,false);
+                    g.drawString(font,fit(label,z.w-inset-5),z.x+inset,z.y+9,active?doc.accent:doc.ink,false);
                     addClipped(z,navX,navY,navW,navH);
                 }
                 cursor+=extent; index++;
@@ -179,21 +205,31 @@ public final class EcosUiScreen extends Screen {
                 case "actions" -> {
                     JsonArray actions=array(model,"buttons");
                     int cols=Math.max(1,Math.min(block.columns(),w/112));
-                    int gap=6, cellW=Math.max(1,(w-(cols-1)*gap)/cols), cellH=34, i=0;
+                    boolean launcher=block.style().equals("launcher");
+                    int gap=launcher?8:6, cellW=Math.max(1,(w-(cols-1)*gap)/cols), cellH=launcher?52:34, i=0;
                     for(JsonElement e:actions) {
                         if(!e.isJsonObject()) continue;
                         JsonObject b=e.getAsJsonObject();
                         String action=string(b,"action",""),raw=string(b,"raw","");
                         if(!block.matches(action)) continue;
+                        if(model.has("trail") && action.equals("list.back") && string(b,"label","").contains("← 返回")) continue;
                         int bx=x+(i%cols)*(cellW+gap),by=cursor+(i/cols)*(cellH+gap);
                         Zone z=new Zone(bx,by,cellW,cellH,action,raw,action+"\u0000"+raw);
                         if(draw && z.intersects(contentX,contentY,contentW,contentH)) {
                             g.fill(bx,by,bx+cellW,by+cellH,doc.rail);
                             drawZone(g,z,mx,my,false);
                             g.fill(bx,by+cellH-1,bx+cellW,by+cellH,doc.line);
-                            g.drawString(font,fit(string(b,"label",""),cellW-24),bx+8,by+7,doc.ink,false);
-                            g.drawString(font,fit(string(b,"hint",""),cellW-16),bx+8,by+21,doc.muted,false);
-                            if(cellW>=26) g.drawString(font,">",bx+cellW-12,by+7,doc.accent,false);
+                            if(launcher) {
+                                g.fill(bx+8,by+8,bx+19,by+10,doc.accent);
+                                g.fill(bx+8,by+11,bx+10,by+19,doc.accent);
+                                g.drawString(font,fit(string(b,"label",""),cellW-22),bx+8,by+23,doc.ink,false);
+                                g.drawString(font,fit(string(b,"hint",""),cellW-16),bx+8,by+37,doc.muted,false);
+                                if(cellW>=26) g.drawString(font,">",bx+cellW-12,by+8,doc.accent,false);
+                            } else {
+                                g.drawString(font,fit(string(b,"label",""),cellW-24),bx+8,by+7,doc.ink,false);
+                                g.drawString(font,fit(string(b,"hint",""),cellW-16),bx+8,by+21,doc.muted,false);
+                                if(cellW>=26) g.drawString(font,">",bx+cellW-12,by+7,doc.accent,false);
+                            }
                             if(!action.isBlank()) addClipped(z,contentX,contentY,contentW,contentH);
                         }
                         i++;
@@ -220,7 +256,7 @@ public final class EcosUiScreen extends Screen {
         return y;
     }
     private void drawZone(GuiGraphics g,Zone z,int mx,int my,boolean active) {
-        boolean inside=z.contains(mx,my) && (z.action.startsWith("tab:")?inside(mx,my,navX,navY,navW,navH):z.action.equals("$close")||inside(mx,my,contentX,contentY,contentW,contentH));
+        boolean inside=z.contains(mx,my) && (z.action.startsWith("tab:")?inside(mx,my,navX,navY,navW,navH):(z.action.equals("$close")||z.action.equals("nav.back"))||inside(mx,my,contentX,contentY,contentW,contentH));
         double t=Motion.approach(hover.getOrDefault(z.key,0.0),inside?1:0,dt,doc.hoverMs);
         hover.put(z.key,t);
         if(active || t>0.005) g.fill(z.x,z.y,z.x+z.w,z.y+z.h,Motion.mix(doc.rail,doc.hover,active?1:t));
@@ -234,7 +270,9 @@ public final class EcosUiScreen extends Screen {
         if(r>l && b>t) zones.add(new Zone(l,t,r-l,b-t,z.action,z.raw,z.key));
     }
     @Override public boolean mouseClicked(double x,double y,int button) {
-        if(button!=0 || closing!=0) return false;
+        if(closing!=0) return false;
+        if(button==3 && canBack()) { UiClient.sendAction("nav.back",""); return true; }
+        if(button!=0) return false;
         keyboard=false;
         for(int i=zones.size()-1;i>=0;i--) {
             Zone z=zones.get(i);
@@ -256,6 +294,7 @@ public final class EcosUiScreen extends Screen {
     }
     @Override public boolean keyPressed(int key,int scan,int mods) {
         if(closing!=0) return true;
+        if(key==263 && (mods&4)!=0 && canBack()) { UiClient.sendAction("nav.back",""); return true; }
         if(key==258 && !zones.isEmpty()) {
             int current=-1;
             for(int i=0;i<zones.size();i++) if(zones.get(i).key.equals(focused)) {current=i;break;}
@@ -267,6 +306,14 @@ public final class EcosUiScreen extends Screen {
             targetScroll=Math.max(0,Math.min(maxScroll,targetScroll+(key==264?32:key==265?-32:key==267?contentH:-contentH)));return true;
         }
         return super.keyPressed(key,scan,mods);
+    }
+    private boolean canBack() {
+        try { return model.has("back") && model.get("back").getAsBoolean(); }
+        catch(RuntimeException ex) { return false; }
+    }
+    private String navLabel(JsonObject tab) {
+        int count=integer(tab,"count",0,0,9999);
+        return string(tab,"label","")+(count>0?" "+(count>99?"99+":count):"");
     }
     @Override public void onClose() { if(closing==0) { closing=System.nanoTime(); zones.clear(); } }
     private void finishClose() { UiClient.sendAction("close",""); super.onClose(); }
