@@ -1,0 +1,215 @@
+package com.etherstories.ecosui.client;
+
+import com.etherstories.ecosui.EcosUi;
+import com.etherstories.ecosui.net.UiPayload;
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+
+/** 握手、缓存同步与界面生命周期。 */
+@EventBusSubscriber(modid = EcosUi.MODID, value = Dist.CLIENT)
+public final class UiClient {
+    private static final Logger LOG = LoggerFactory.getLogger("ecos-ui");
+    private static final Gson GSON = new Gson();
+
+    private static boolean helloSent;
+    private static boolean helloOk;
+    private static boolean allowed;
+    private static boolean failed;
+    private static int ticks;
+    private static int helloWait;
+    private static int helloRetries;
+
+    private static String transfer;
+    private static String[] chunks;
+    private static String pendingVersion;
+
+    @SubscribeEvent
+    public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
+        resetSession();
+    }
+
+    @SubscribeEvent
+    public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        resetSession();
+    }
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.getConnection() == null) return;
+        if (!helloSent) {
+            if (++ticks >= 40) sendHello();
+        } else if (!helloOk && ++helloWait >= 100 && helloRetries < 3) {
+            helloRetries++;
+            helloWait = 0;
+            sendHello();
+        }
+    }
+
+    private static void resetSession() {
+        helloSent = false;
+        helloOk = false;
+        allowed = false;
+        failed = false;
+        ticks = 0;
+        helloWait = 0;
+        helloRetries = 0;
+        transfer = null;
+        chunks = null;
+        pendingVersion = null;
+    }
+
+    private static void sendHello() {
+        helloSent = true;
+        JsonObject o = new JsonObject();
+        o.addProperty("t", "HELLO");
+        o.addProperty("protocol", EcosUi.PROTOCOL);
+        o.addProperty("uiVersion", UiCache.version());
+        o.addProperty("mod", EcosUi.VERSION);
+        send(o);
+        LOG.info("ECOS UI HELLO sent, cached uiVersion={}", UiCache.version());
+    }
+
+    public static void handle(String json) {
+        try {
+            JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+            String type = o.has("t") ? o.get("t").getAsString() : "";
+            switch (type) {
+                case "HELLO_OK" -> onHelloOk(o);
+                case "DEF_BEGIN" -> onDefBegin(o);
+                case "DEF_CHUNK" -> onDefChunk(o);
+                case "DEF_END" -> onDefEnd(o);
+                case "SCREEN" -> onScreen(o);
+                case "CLOSE" -> onClose();
+                default -> { }
+            }
+        } catch (Throwable t) {
+            LOG.warn("处理服务端 UI 包失败", t);
+            reportFailure(t);
+        }
+    }
+
+    private static void onHelloOk(JsonObject o) {
+        helloOk = true;
+        String mode = o.has("mode") ? o.get("mode").getAsString() : "plugin";
+        int protocol = o.has("protocol") ? o.get("protocol").getAsInt() : 0;
+        allowed = "auto".equals(mode) && protocol == EcosUi.PROTOCOL;
+        if (o.has("error")) say(o.get("error").getAsString());
+        if (!allowed) closeScreen();
+        LOG.info("ECOS UI mode={} allowed={} uiVersion={}", mode, allowed,
+                o.has("uiVersion") ? o.get("uiVersion").getAsString() : "?");
+    }
+
+    private static void onDefBegin(JsonObject o) {
+        transfer = o.has("transfer") ? o.get("transfer").getAsString() : null;
+        pendingVersion = o.has("version") ? o.get("version").getAsString() : "";
+        int total = o.has("total") ? o.get("total").getAsInt() : 0;
+        chunks = total > 0 && total <= 64 ? new String[total] : null;
+    }
+
+    private static void onDefChunk(JsonObject o) {
+        if (chunks == null || transfer == null) return;
+        if (!transfer.equals(o.has("transfer") ? o.get("transfer").getAsString() : "")) return;
+        int i = o.has("i") ? o.get("i").getAsInt() : -1;
+        if (i < 0 || i >= chunks.length) return;
+        chunks[i] = o.has("data") ? o.get("data").getAsString() : "";
+    }
+
+    private static void onDefEnd(JsonObject o) {
+        if (chunks == null || transfer == null) return;
+        if (!transfer.equals(o.has("transfer") ? o.get("transfer").getAsString() : "")) return;
+        StringBuilder sb = new StringBuilder();
+        for (String chunk : chunks) {
+            if (chunk == null) {
+                LOG.warn("ECOS UI 定义缺块，放弃本次更新");
+                chunks = null;
+                return;
+            }
+            sb.append(chunk);
+        }
+        try {
+            byte[] bytes = Base64.getDecoder().decode(sb.toString());
+            JsonObject def = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+            UiCache.save(pendingVersion, def);
+            LOG.info("ECOS UI 定义已更新到版本 {}", pendingVersion);
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.screen instanceof EcosUiScreen screen) screen.reloadDefinition();
+        } catch (Throwable t) {
+            LOG.warn("ECOS UI 定义解析失败", t);
+            reportFailure(t);
+        } finally {
+            chunks = null;
+            transfer = null;
+        }
+    }
+
+    private static void onScreen(JsonObject o) {
+        if (!allowed) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof EcosUiScreen screen) {
+            screen.update(o);
+        } else {
+            mc.setScreen(new EcosUiScreen(o));
+        }
+    }
+
+    private static void onClose() {
+        if (Minecraft.getInstance().screen instanceof EcosUiScreen) closeScreen();
+    }
+
+    private static void closeScreen() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof EcosUiScreen) mc.setScreen(null);
+    }
+
+    public static void sendAction(String action, String raw) {
+        JsonObject o = new JsonObject();
+        o.addProperty("t", "ACTION");
+        o.addProperty("action", action == null ? "" : action);
+        o.addProperty("raw", raw == null ? "" : raw);
+        send(o);
+    }
+
+    public static void reportFailure(Throwable t) {
+        if (failed) return;
+        failed = true;
+        JsonObject o = new JsonObject();
+        o.addProperty("t", "FAILED");
+        o.addProperty("reason", String.valueOf(t).substring(0, Math.min(120, String.valueOf(t).length())));
+        send(o);
+        closeScreen();
+        say("客户端界面出错，已回退到服务端箱子界面");
+    }
+
+    private static void send(JsonObject o) {
+        try {
+            if (Minecraft.getInstance().getConnection() == null) return;
+            PacketDistributor.sendToServer(new UiPayload(GSON.toJson(o)));
+        } catch (Throwable t) {
+            LOG.warn("发送 ECOS UI 包失败", t);
+        }
+    }
+
+    private static void say(String text) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) mc.player.displayClientMessage(Component.literal("§8[ECOS] §7" + text), false);
+    }
+
+    private UiClient() {
+    }
+}

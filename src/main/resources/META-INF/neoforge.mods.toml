@@ -1,0 +1,28 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+issueTrackerURL="https://github.com/EVGA2048/EcosClientUI"
+
+[[mods]]
+modId="ecos_ui"
+version="0.1.0"
+displayName="ECOS Client UI"
+description='''
+ECOS 服务端插件的可选客户端界面。没装这个模组也能正常进服，终端会使用服务端插件自带的箱子界面。
+界面内容由服务端下发，客户端只负责渲染与回传操作。
+'''
+displayTest="IGNORE_ALL_VERSION"
+
+[[dependencies.ecos_ui]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.0,21.2)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.ecos_ui]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.22)"
+ordering="NONE"
+side="CLIENT"
