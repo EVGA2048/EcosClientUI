@@ -154,7 +154,14 @@ public final class EcosUiScreen extends Screen {
         if(contentReveal<=0) return;
         g.enableScissor(x,y,right,Math.min(bottom,y+contentReveal));
         try {
-        int titleH=doc.tickerEnabled?47:32, footerH=18;
+        String clientVersion="ECOS v"+com.etherstories.ecosui.EcosUi.VERSION;
+        String revision="UIR "+DefinitionRevision.format(UiCache.version());
+        int ping=EcosHud.ping();
+        String signal=ping<0||w<150?"":ping+" ms";
+        int reserved=signal.isEmpty()?42:font.width(signal)+66;
+        int footerWidth=Math.max(0,right-paneX-reserved-8);
+        boolean splitFooter=font.width(clientVersion+" / "+revision)>footerWidth;
+        int titleH=doc.tickerEnabled?47:32, footerH=splitFooter?30:18;
         boolean rail=bookmarks || (w>=360 && !"top".equals(doc.navigation));
         int railW=rail?Math.min(doc.railWidth,Math.max(48,w/3)):w;
         g.fill(paneX,y+2,right,y+32,doc.etharia?doc.ink:doc.rail);
@@ -222,13 +229,14 @@ public final class EcosUiScreen extends Screen {
         } else maxScroll=0;
         g.fill(paneX,bottom-footerH,right,bottom,doc.rail);
         g.fill(paneX,bottom-footerH,right,bottom-footerH+1,doc.line);
-        int ping=EcosHud.ping();
-        String signal=ping<0?"":ping+" ms";
-        int reserved=signal.isEmpty()?42:font.width(signal)+66;
-        String version="ECOS v"+com.etherstories.ecosui.EcosUi.VERSION;
-        String footer=version+" / "+string(model,"title","");
-        int footerWidth=Math.max(0,right-paneX-reserved-8);
-        g.drawString(font,fit(footer,footerWidth),paneX+8,bottom-12,doc.muted,false);
+        if(splitFooter){
+            g.drawString(font,fit(revision,Math.max(0,right-paneX-16)),paneX+8,bottom-24,doc.muted,false);
+            g.drawString(font,fit(clientVersion,footerWidth),paneX+8,bottom-12,doc.muted,false);
+        }else{
+            g.drawString(font,clientVersion+" / "+revision,paneX+8,bottom-12,doc.muted,false);
+        }
+        if(inputReady&&inside(mx,my,paneX+4,bottom-footerH,Math.max(0,right-paneX-8),footerH))
+            previewTooltip=Component.literal(clientVersion+" / "+revision+" · 界面定义版本");
         if(!signal.isEmpty() && w>=150) {
             int sx=right-46-font.width(signal)-15;
             int bars=ping<50?4:ping<120?3:ping<250?2:1;
