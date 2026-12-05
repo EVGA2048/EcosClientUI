@@ -6,7 +6,7 @@ ECOS 是 EtherStories 的客户端终端。服务端提供界面定义、页面�
 
 ## 安装
 
-构建：`./gradlew build`。产物：`build/libs/ecos-ui-0.9.0.jar`。
+构建：`./gradlew build`。产物：`build/libs/ecos-ui-0.9.1.jar`。
 客户端安装模组；服务端安装 ES2UniPlugin 1.20.94。
 
 ## 界面

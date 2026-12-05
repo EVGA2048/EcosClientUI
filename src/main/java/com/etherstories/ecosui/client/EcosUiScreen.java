@@ -217,7 +217,10 @@ public final class EcosUiScreen extends Screen {
         int ping=EcosHud.ping();
         String signal=ping<0?"":ping+" ms";
         int reserved=signal.isEmpty()?42:font.width(signal)+66;
-        g.drawString(font,fit(doc.brand+" / "+string(model,"title",""),right-paneX-reserved),paneX+8,bottom-12,doc.muted,false);
+        String version="ECOS v"+com.etherstories.ecosui.EcosUi.VERSION;
+        String footer=version+" / "+string(model,"title","");
+        int footerWidth=Math.max(0,right-paneX-reserved-8);
+        g.drawString(font,fit(footer,footerWidth),paneX+8,bottom-12,doc.muted,false);
         if(!signal.isEmpty() && w>=150) {
             int sx=right-46-font.width(signal)-15;
             int bars=ping<50?4:ping<120?3:ping<250?2:1;
