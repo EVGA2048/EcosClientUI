@@ -716,26 +716,110 @@ public final class EcosUiScreen extends Screen {
     }
     private void previewAura(GuiGraphics g,int x,int y,int w,int h,String type){
         double time=System.nanoTime()/1e9;
-        int rgb=switch(type){
-            case "HEARTBEAT","NETHER_FLAME"->0xffdc6248;
-            case "VOID_ECHO","DRAGON_SOUL","WITCH_RING","ENCHANT_DRIFT"->0xffb585e9;
-            case "GOLD_ORBIT","FIREFLY","TOTEM_BLESS"->0xffe6bb50;
-            case "SAKURA"->0xffe3a9cd;
-            case "ASH_DRIFT"->0xff77808d;
-            case "SNOW_VEIL","CLOUD_PUFF","STARDUST"->0xffe0ecff;
-            default->0xff68b8ed;
-        };
+        int cx=x+w/2,top=y+12,bottom=y+h-22,mid=(top+bottom)/2;
         g.enableScissor(x,y,x+w,y+h);
         try{
-            boolean falling=Set.of("RAIN_VEIL","SNOW_VEIL","SPORE_FALL","SAKURA").contains(type);
-            for(int i=0;i<22;i++){
-                double a=i*2.399963+time*.8,phase=(i*.137+time*.31)%1;
-                int px=x+w/2+(int)(Math.cos(a)*w*.35),py=falling?y+12+(int)(phase*(h-23)):y+h-23-(int)(phase*h*.69)+ (int)(Math.sin(a)*7);
-                int size=type.equals("CLOUD_PUFF")?4:2;
-                if(type.equals("HEARTBEAT")||type.equals("NOTE_CIRCLE")||type.equals("GOLD_ORBIT"))py=y+h-24+(int)(Math.sin(a)*9);
-                g.fill(px,py,px+size,py+size,((int)(130+100*Math.sin(Math.PI*phase))<<24)|(rgb&0xffffff));
+            switch(type){
+                case "STARDUST" -> ring(g,time,cx,mid,4,w*.35,7,time*.12,"glitter_7",1,1,1,1,8,3);
+                case "NOTE_CIRCLE" -> ring(g,time,cx,mid,5,w*.34,5,time*.20,"note",1,1,1,1,8,2);
+                case "RAIN_VEIL" -> {
+                    fall(g,time,cx,top,bottom,10,w*.32,"drip_fall",.72f,.88f,1,1,8,.22);
+                    ring(g,time,cx,bottom-4,6,w*.30,2,time*.05,"drip_hang",.72f,.88f,1,.9f,7,1);
+                }
+                case "SNOW_VEIL" -> fall(g,time,cx,top,bottom,10,w*.34,"generic_7",1,1,1,1,8,.14);
+                case "ASH_DRIFT" -> rise(g,time,cx,top,bottom,7,w*.26,"generic_0",.48f,.48f,.54f,1,7,.12);
+                case "VOID_ECHO" -> {
+                    rise(g,time,cx,top,bottom,7,w*.30,"generic_0",.62f,.35f,.92f,1,8,.16);
+                    ring(g,time,cx,bottom-6,6,w*.32,3,time*.15,"generic_0",.62f,.35f,.92f,.85f,7,1);
+                }
+                case "GLEAM_DUST" -> {
+                    ring(g,time,cx,mid,7,w*.33,5,time*.11,"generic_0",.43f,.82f,.78f,1,7,2);
+                    ring(g,time,cx,mid+5,5,w*.22,3,-time*.16,"generic_0",.96f,.98f,1,.9f,6,1);
+                }
+                case "HEARTBEAT" -> {
+                    double pulse=.5+Math.sin(time*2.2)*.12;
+                    ring(g,time,cx,mid,8,w*pulse,5,time*.35,"generic_0",.86f,.16f,.24f,1,7,1);
+                    particle(g,"heart",cx-4,mid-4,8,1,1,1,.95f);
+                }
+                case "BUBBLE_WELL" -> rise(g,time,cx,top,bottom,6,w*.24,"bubble",.65f,.85f,1,1,7,.18);
+                case "DRAGON_SOUL" -> {
+                    ring(g,time,cx,mid,8,w*.34,7,time*.10,"generic_5",.78f,.55f,1,1,8,2);
+                    ring(g,time,cx,bottom-4,4,w*.22,2,-time*.14,"soul_fire_flame",1,1,1,.9f,7,1);
+                }
+                case "GOLD_ORBIT" -> {
+                    ring(g,time,cx,mid,8,w*.34,9,time*.16,"generic_0",1,.78f,.16f,1,7,2);
+                    ring(g,time,cx,bottom-3,4,w*.20,2,time*.08,"flame",1,1,1,.9f,7,1);
+                }
+                case "ELECTRIC_HALO" -> {
+                    ring(g,time,cx,mid-4,8,w*.30,3,time*.35,"glow",.55f,.9f,1,1,7,1);
+                    ring(g,time,cx,mid+4,6,w*.20,2,-time*.20,"critical_hit",1,1,1,.9f,7,1);
+                }
+                case "FIREFLY" -> ring(g,time,cx,mid,4,w*.28,13,time*.07,"glow",.65f,1,.55f,1,8,3);
+                case "WITCH_RING" -> ring(g,time,cx,bottom-6,10,w*.34,3,time*.14,"spell_0",.78f,.48f,1,1,7,1);
+                case "CLOUD_PUFF" -> ring(g,time,cx,bottom-8,7,w*.30,4,time*.04,"generic_7",.92f,.94f,1,.85f,9,1);
+                case "COPPER_PATINA" -> ring(g,time,cx,mid,8,w*.30,5,time*.22,"glow",.35f,.78f,.65f,1,7,2);
+                case "NETHER_FLAME" -> {
+                    rise(g,time,cx,top,bottom,6,w*.20,"soul_fire_flame",.55f,.65f,1,1,7,.14);
+                    rise(g,time,cx,top,bottom,4,w*.35,"soul_0",.45f,.55f,1,.7f,6,.10);
+                }
+                case "SPORE_FALL" -> fall(g,time,cx,top,bottom,9,w*.30,"drip_fall",.55f,.9f,.55f,1,7,.16);
+                case "SAKURA" -> fall(g,time,cx,top,bottom,10,w*.32,"cherry_0",.95f,.68f,.82f,1,6,.15);
+                case "TOTEM_BLESS" -> {
+                    ring(g,time,cx,mid,6,w*.28,6,time*.11,"glitter_7",.65f,1,.55f,1,8,2);
+                    ring(g,time,cx,mid+6,4,w*.18,3,-time*.18,"glint",.75f,1,.6f,1,7,1);
+                }
+                case "SPARKLE_RING" -> {
+                    ring(g,time,cx,mid-3,10,w*.30,4,time*.28,"spark_7",1,.9f,.5f,1,7,1);
+                    ring(g,time,cx,mid+3,4,w*.18,3,-time*.2,"glitter_7",1,1,1,1,7,1);
+                }
+                case "SCULK_WHISPER" -> ring(g,time,cx,mid,6,w*.28,5,time*.12,"sculk_soul_0",.35f,.75f,.72f,1,8,2);
+                case "ENCHANT_DRIFT" -> spiral(g,time,cx,mid,6,w*.30,11,"sga_a",.9f,.85f,1,1,8);
+                case "GLEAM_GLYPH" -> {
+                    spiral(g,time,cx,mid,8,w*.30,12,"sga_a",.75f,.95f,.92f,1,8);
+                    ring(g,time,cx,bottom-4,5,w*.22,2,-time*.12,"generic_0",.55f,.9f,.88f,.9f,7,1);
+                }
+                case "AURORA" -> rainbowRing(g,time,cx,mid,8,w*.34,8,time*.15);
+                default -> ring(g,time,cx,mid,6,w*.28,6,time*.1,"generic_0",.75f,.85f,1,1,7,1);
             }
-        }finally{g.disableScissor();}
+        }finally{g.setColor(1,1,1,1);g.disableScissor();}
+    }
+
+    /** 用原版粒子材质在预览框里重放服务端的实际粒子形状，而不是画色块。 */
+    private void particle(GuiGraphics g,String texture,int x,int y,int size,float r,float gr,float b,float a){
+        int ts=texture.startsWith("cherry_")?3:(texture.startsWith("sculk_soul")||texture.equals("soul_0")?16:8);
+        g.setColor(r,gr,b,a);
+        g.blit(ResourceLocation.fromNamespaceAndPath("minecraft","textures/particle/"+texture+".png"),x,y,0f,0f,size,size,ts,ts);
+    }
+    private void ring(GuiGraphics g,double t,int cx,int cy,int count,double rx,double ry,double spin,String tex,float r,float gr,float b,float a,int size,double bob){
+        for(int i=0;i<count;i++){
+            double ang=spin+i*Math.PI*2/count;
+            particle(g,tex,(int)(cx+Math.cos(ang)*rx),(int)(cy+Math.sin(ang)*ry+Math.sin(t*2.1+i*1.7)*bob),size,r,gr,b,a);
+        }
+    }
+    private void fall(GuiGraphics g,double t,int cx,int top,int bottom,int count,double rx,String tex,float r,float gr,float b,float a,int size,double speed){
+        for(int i=0;i<count;i++){
+            double ph=(i*.173+t*speed)%1;
+            particle(g,tex,cx+(int)(Math.cos(i*2.399+t*.25)*rx),top+(int)(ph*(bottom-top)),size,r,gr,b,a);
+        }
+    }
+    private void rise(GuiGraphics g,double t,int cx,int top,int bottom,int count,double rx,String tex,float r,float gr,float b,float a,int size,double speed){
+        for(int i=0;i<count;i++){
+            double ph=(i*.191+t*speed)%1;
+            particle(g,tex,cx+(int)(Math.cos(i*2.399+t*.20)*rx),bottom-(int)(ph*(bottom-top)),size,r,gr,b,a);
+        }
+    }
+    private void spiral(GuiGraphics g,double t,int cx,int cy,int count,double rx,double h,String tex,float r,float gr,float b,float a,int size){
+        for(int i=0;i<count;i++){
+            double ang=t*.6+i*Math.PI*2/count;
+            particle(g,tex,(int)(cx+Math.cos(ang)*rx),(int)(cy+Math.sin(t*.35+i*1.3)*h),size,r,gr,b,a);
+        }
+    }
+    private void rainbowRing(GuiGraphics g,double t,int cx,int cy,int count,double rx,double ry,double spin){
+        for(int i=0;i<count;i++){
+            double ang=spin+i*Math.PI*2/count;
+            java.awt.Color c=java.awt.Color.getHSBColor((float)((t*.2+i/(double)count)%1),.8f,1f);
+            particle(g,"generic_0",(int)(cx+Math.cos(ang)*rx),(int)(cy+Math.sin(ang)*ry),8,c.getRed()/255f,c.getGreen()/255f,c.getBlue()/255f,1f);
+        }
     }
 
     private int layout(GuiGraphics g,int x,int y,int w,int mx,int my,boolean draw) {
