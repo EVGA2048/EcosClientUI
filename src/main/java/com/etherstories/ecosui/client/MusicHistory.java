@@ -29,18 +29,40 @@ final class MusicHistory {
     }
     static void select(String server){
         if(file!=null&&source.equals(server))return;
-        source=server;file=ROOT.resolve(hash(server)+".json");entries.clear();end();
-        try{
-            if(!Files.isRegularFile(file)||Files.size(file)>2_000_000)return;
-            var data=JsonParser.parseString(Files.readString(file,StandardCharsets.UTF_8)).getAsJsonArray();
-            for(var element:data){
-                if(entries.size()>=LIMIT)break;
+        source=server;file=ROOT.resolve(hash(server)+".json");end();
+        loadAll();
+    }
+    /**
+     * 历史记录按连接地址分文件保存，但 FRP 端口、内网/公网地址都会变，只读当前地址的文件会让
+     * 玩家换个入口就看不到记录。本地播放历史本质上是“这台客户端听过什么”，所以把所有分片合并展示。
+     */
+    private static void loadAll(){
+        LinkedHashMap<String,Entry> merged=new LinkedHashMap<>();
+        try(DirectoryStream<Path> stream=Files.newDirectoryStream(ROOT,"*.json")){
+            for(Path path:stream){
                 try{
-                    Entry e=GSON.fromJson(element,Entry.class);
-                    if(e!=null&&e.id()!=null&&!e.id().isBlank()&&e.name()!=null&&e.observed()>0)entries.add(e);
-                }catch(RuntimeException ignored){}
+                    if(Files.size(path)>2_000_000)continue;
+                    var data=JsonParser.parseString(Files.readString(path,StandardCharsets.UTF_8)).getAsJsonArray();
+                    for(var element:data){
+                        try{
+                            Entry e=GSON.fromJson(element,Entry.class);
+                            if(e!=null&&e.id()!=null&&!e.id().isBlank()&&e.name()!=null&&e.observed()>0){
+                                String key=Objects.toString(e.id(),"")+'\u0000'+Objects.toString(e.api(),"")+'\u0000'
+                                        +Objects.toString(e.name(),"")+'\u0000'+Objects.toString(e.caller(),"")+'\u0000'+e.start();
+                                merged.putIfAbsent(key,e);
+                            }
+                        }catch(RuntimeException ignored){}
+                    }
+                }catch(Exception ignored){}
             }
-        }catch(Exception ex){entries.clear();}
+        }catch(Exception ignored){}
+        ArrayList<Entry> sorted=new ArrayList<>(merged.values());
+        sorted.sort(Comparator.comparingLong(Entry::observed).reversed());
+        entries.clear();
+        for(Entry e:sorted){
+            if(entries.size()>=LIMIT)break;
+            entries.add(e);
+        }
     }
     static void end(){active="";lastPosition=0;}
     static List<Entry> entries(){return List.copyOf(entries);}
