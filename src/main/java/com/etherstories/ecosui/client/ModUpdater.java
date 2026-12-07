@@ -6,11 +6,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -18,7 +19,7 @@ import java.util.Locale;
 
 /**
  * ECOS UI 自更新：服务端通过 ecos:ui 通道下发新 jar，这里校验后放到暂存目录，并启动一个
- * 等待当前 JVM 退出的独立脚本，在游戏完全关闭、jar 不再被锁定时替换 mods 里的旧版本。
+ * 只依赖 JDK 的独立 Java 替换器；它等当前 JVM 退出、jar 解锁后替换 mods 里的旧版本。
  * 不替换正在运行的 jar，也不要求玩家手动操作；下一次启动加载新版本。
  */
 final class ModUpdater {
@@ -70,39 +71,48 @@ final class ModUpdater {
             }
             Path target = MODS.resolve("ecos-ui-" + version + ".jar");
             Files.createDirectories(BACKUP);
-            Path backup = BACKUP.resolve(current.getFileName() + ".bak_update");
             long pid = ProcessHandle.current().pid();
-            boolean windows = System.getProperty("os.name", "")
-                    .toLowerCase(Locale.ROOT).startsWith("windows");
-            String scriptName = windows ? "apply-update.ps1" : "apply-update.sh";
-            Path script = STAGING.resolve(scriptName);
-            Files.writeString(script, windows
-                    ? windowsScript(backup, pending, target, pid)
-                    : unixScript(backup, pending, target, pid), StandardCharsets.UTF_8);
-
-            ProcessBuilder builder;
-            if (windows) {
-                String root = System.getenv("SystemRoot");
-                if (root == null || root.isBlank()) root = "C:\\Windows";
-                builder = new ProcessBuilder(root + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-                        "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
-                        "-File", script.toString());
-            } else if (Files.isExecutable(Path.of("/usr/bin/setsid"))) {
-                builder = new ProcessBuilder("/usr/bin/setsid", "/bin/sh", script.toString());
-            } else if (Files.isExecutable(Path.of("/usr/bin/nohup"))) {
-                builder = new ProcessBuilder("/usr/bin/nohup", "/bin/sh", script.toString());
-            } else {
-                builder = new ProcessBuilder("/bin/sh", script.toString());
-            }
-            builder.directory(STAGING.toFile());
-            builder.redirectErrorStream(true);
-            builder.redirectOutput(ProcessBuilder.Redirect.appendTo(STAGING.resolve("update.log").toFile()));
-            builder.start();
+            launchUpdater(pending, target, pid);
             scheduled = true;
             LOG.info("ECOS UI 自动更新已排队: {} → {}", current.getFileName(), target.getFileName());
         } catch (Throwable t) {
             LOG.warn("ECOS UI 自动替换排队失败", t);
         }
+    }
+
+    /**
+     * 用同一个 Java 运行时启动独立替换器。替换器类从模组 jar 里取出到暂存目录，
+     * 只依赖 JDK，Windows 用 javaw 避免控制台窗口，不经过 PowerShell/shell，
+     * 降低杀软对“隐藏脚本 + Bypass 执行策略”的误报。
+     */
+    private static void launchUpdater(Path pending, Path target, long pid) throws Exception {
+        Path classes = STAGING.resolve("classes");
+        Path classFile = classes.resolve("dev/ecosui/updater/EcosUpdateMain.class");
+        Files.createDirectories(classFile.getParent());
+        try (InputStream in = EcosUi.class.getResourceAsStream(
+                "/dev/ecosui/updater/EcosUpdateMain.class")) {
+            if (in == null) {
+                throw new IOException("内嵌更新器类缺失");
+            }
+            Files.copy(in, classFile, StandardCopyOption.REPLACE_EXISTING);
+        }
+
+        String javaHome = System.getProperty("java.home");
+        boolean windows = System.getProperty("os.name", "")
+                .toLowerCase(Locale.ROOT).startsWith("windows");
+        Path java = Path.of(javaHome, "bin", windows ? "javaw.exe" : "java");
+        if (!Files.isExecutable(java)) {
+            java = Path.of(javaHome, "bin", windows ? "java.exe" : "java");
+        }
+        ProcessBuilder builder = new ProcessBuilder(
+                java.toString(), "-cp", classes.toString(),
+                "dev.ecosui.updater.EcosUpdateMain",
+                Long.toString(pid), MODS.toString(), BACKUP.toString(),
+                pending.toString(), target.toString());
+        builder.directory(STAGING.toFile());
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(ProcessBuilder.Redirect.appendTo(STAGING.resolve("update.log").toFile()));
+        builder.start();
     }
 
     private static Path currentJar() {
@@ -128,60 +138,4 @@ final class ModUpdater {
         }
     }
 
-    private static String windowsScript(Path backup, Path pending, Path target, long pid) {
-        String mods = ps(MODS.toString());
-        String backupDir = ps(backup.toString());
-        String p = ps(pending.toString());
-        String t = ps(target.toString());
-        return "$ErrorActionPreference = 'SilentlyContinue'\n"
-                + "Wait-Process -Id " + pid + " -Timeout 86400\n"
-                + "Start-Sleep -Seconds 2\n"
-                + "for ($i = 0; $i -lt 120; $i++) {\n"
-                + "  $jars = @(Get-ChildItem -Path (Join-Path " + mods + " 'ecos-ui-*.jar') -ErrorAction SilentlyContinue)\n"
-                + "  if ($jars.Count -eq 0) { break }\n"
-                + "  foreach ($jar in $jars) {\n"
-                + "    Move-Item -LiteralPath $jar.FullName -Destination "
-                + "(Join-Path " + backupDir + " ($jar.Name + '.bak_update')) -Force -ErrorAction SilentlyContinue\n"
-                + "  }\n"
-                + "  Start-Sleep -Seconds 1\n"
-                + "}\n"
-                + "for ($i = 0; $i -lt 120; $i++) {\n"
-                + "  try { Move-Item -LiteralPath " + p + " -Destination " + t
-                + " -Force -ErrorAction Stop; break } catch { Start-Sleep -Seconds 1 }\n"
-                + "}\n";
-    }
-
-    private static String unixScript(Path backup, Path pending, Path target, long pid) {
-        String mods = sh(MODS.toString());
-        String b = sh(backup.toString());
-        String p = sh(pending.toString());
-        String t = sh(target.toString());
-        return "#!/bin/sh\n"
-                + "while kill -0 " + pid + " 2>/dev/null; do sleep 1; done\n"
-                + "sleep 2\n"
-                + "i=0\n"
-                + "while [ \"$i\" -lt 120 ]; do\n"
-                + "  found=0\n"
-                + "  for f in " + mods + "/ecos-ui-*.jar; do\n"
-                + "    if [ -e \"$f\" ]; then found=1; mv -f \"$f\" " + b + "/\"$(basename \"$f\")\".bak_update 2>/dev/null; fi\n"
-                + "  done\n"
-                + "  if [ \"$found\" -eq 0 ]; then break; fi\n"
-                + "  i=$((i+1)); sleep 1\n"
-                + "done\n"
-                + "i=0\n"
-                + "while [ \"$i\" -lt 120 ]; do\n"
-                + "  if mv -f " + p + " " + t + " 2>/dev/null; then break; fi\n"
-                + "  i=$((i+1)); sleep 1\n"
-                + "done\n";
-    }
-
-    /** PowerShell 单引号字符串：内部单引号双写。 */
-    private static String ps(String value) {
-        return "'" + value.replace("'", "''") + "'";
-    }
-
-    /** POSIX 单引号字符串：内部单引号写成 '\''。 */
-    private static String sh(String value) {
-        return "'" + value.replace("'", "'\\''") + "'";
-    }
 }
