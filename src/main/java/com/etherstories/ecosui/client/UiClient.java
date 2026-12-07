@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Objects;
 
 /** 握手、缓存同步与界面生命周期。 */
 @EventBusSubscriber(modid = EcosUi.MODID, value = Dist.CLIENT)
@@ -42,6 +43,11 @@ public final class UiClient {
     private static int expectedChars;
     private static long lastChunk;
 
+    private static String modTransfer, modVersion, modSha;
+    private static String[] modChunks;
+    private static int modSize;
+    private static long lastModChunk;
+
     @SubscribeEvent
     public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
         resetSession();
@@ -58,6 +64,9 @@ public final class UiClient {
         if (mc.player == null || mc.getConnection() == null) return;
         if(chunks!=null&&System.nanoTime()-lastChunk>15_000_000_000L){
             chunks=null;transfer=null;EcosHud.syncAbort();say("界面定义同步超时，保留原定义");
+        }
+        if(modChunks!=null&&System.nanoTime()-lastModChunk>15_000_000_000L){
+            modChunks=null;modTransfer=null;
         }
         if (!helloSent) {
             if (++ticks >= 40) sendHello();
@@ -81,6 +90,7 @@ public final class UiClient {
         pendingVersion = null;
         pendingSequence = null;
         pendingPublicationDate = null;
+        modTransfer = null; modVersion = null; modSha = null; modChunks = null; modSize = 0;
         EcosHud.clear(); EcosMusic.clear(); DistrictOverlay.clear();
     }
 
@@ -116,6 +126,9 @@ public final class UiClient {
                 case "DEF_BEGIN" -> onDefBegin(o);
                 case "DEF_CHUNK" -> onDefChunk(o);
                 case "DEF_END" -> onDefEnd(o);
+                case "MOD_UPDATE" -> onModUpdate(o);
+                case "MOD_CHUNK" -> onModChunk(o);
+                case "MOD_UPDATE_END" -> onModUpdateEnd(o);
                 case "SCREEN" -> onScreen(o);
                 case "CLOSE" -> onClose();
                 case "HUD_STATE" -> { if(active()) EcosHud.state(o); }
@@ -216,6 +229,62 @@ public final class UiClient {
         } finally {
             chunks = null;
             transfer = null;
+        }
+    }
+
+    private static void onModUpdate(JsonObject o) {
+        String transfer = UiDocument.string(o, "transfer", "");
+        String version = UiDocument.string(o, "version", "");
+        String sha = UiDocument.string(o, "sha256", "");
+        int size = UiDocument.integer(o, "size", 0, 1, 5_000_000);
+        int total = UiDocument.integer(o, "total", 0, 0, 64);
+        if (!version.matches("[0-9A-Za-z._-]{1,40}") || !sha.matches("[0-9a-fA-F]{64}") || total <= 0) {
+            modChunks = null;
+            return;
+        }
+        modTransfer = transfer;
+        modVersion = version;
+        modSha = sha;
+        modSize = size;
+        modChunks = new String[total];
+        lastModChunk = System.nanoTime();
+        LOG.info("ECOS UI 收到客户端更新 {}{} ({}B, {} chunks)", EcosUi.VERSION,
+                version.compareTo(EcosUi.VERSION) == 0 ? "" : " → " + version, size, total);
+    }
+
+    private static void onModChunk(JsonObject o) {
+        if (modChunks == null) return;
+        if (!Objects.equals(modTransfer, UiDocument.string(o, "transfer", ""))) return;
+        int index = UiDocument.integer(o, "i", -1, -1, 63);
+        if (index < 0 || index >= modChunks.length) return;
+        String data = UiDocument.string(o, "data", "");
+        if (data.length() > 12000) return;
+        modChunks[index] = data;
+        lastModChunk = System.nanoTime();
+    }
+
+    private static void onModUpdateEnd(JsonObject o) {
+        if (modChunks == null || !Objects.equals(modTransfer, UiDocument.string(o, "transfer", ""))) {
+            return;
+        }
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (String chunk : modChunks) {
+                if (chunk == null) throw new IllegalStateException("客户端更新包缺块");
+                sb.append(chunk);
+            }
+            byte[] bytes = Base64.getDecoder().decode(sb.toString());
+            ModUpdater.stage(bytes, modVersion, modSha, modSize);
+            say("ECOS UI " + modVersion + " 已下载，退出游戏后自动替换，下次启动生效");
+            LOG.info("ECOS UI 更新 {} 已暂存，退出游戏后替换", modVersion);
+        } catch (Throwable t) {
+            LOG.warn("ECOS UI 更新下载失败", t);
+            say("ECOS UI 更新下载失败，请稍后重试");
+        } finally {
+            modChunks = null;
+            modTransfer = null;
+            modVersion = null;
+            modSha = null;
         }
     }
 
