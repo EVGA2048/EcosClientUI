@@ -32,6 +32,10 @@ final class ModUpdater {
     private ModUpdater() {
     }
 
+    static boolean isStaged(String version) {
+        return version != null && Files.isRegularFile(STAGING.resolve("ecos-ui-" + version + ".jar.pending"));
+    }
+
     static void stage(byte[] jar, String version, String expectedSha, int expectedSize) throws IOException {
         if (version == null || !version.matches("[0-9A-Za-z._-]{1,40}")) {
             throw new IOException("非法的版本号");

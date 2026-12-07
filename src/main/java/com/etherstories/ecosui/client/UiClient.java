@@ -48,6 +48,34 @@ public final class UiClient {
     private static int modSize;
     private static long lastModChunk;
 
+    enum UpdateState { NONE, AVAILABLE, DOWNLOADING, DONE, FAILED }
+    private static volatile UpdateState updateState = UpdateState.NONE;
+    private static volatile String updateVersion = "", updateSha = "";
+    private static volatile int updateSize, updateTotal, updateReceived;
+    private static volatile long updateChangedAt;
+    private static boolean updateRequested;
+
+    record UpdateStatus(UpdateState state, String version, float progress, long changedAt) {}
+
+    static UpdateStatus updateStatus() {
+        int total = updateTotal;
+        float progress = total <= 0 ? 0f : Math.min(1f, (float) updateReceived / total);
+        return new UpdateStatus(updateState, updateVersion, progress, updateChangedAt);
+    }
+
+    /** 打开 ECOS 菜单时调用：服务端已通知有新版，才真正请求 jar。 */
+    static void requestUpdateIfAvailable() {
+        if (updateRequested || updateState != UpdateState.AVAILABLE || updateVersion.isBlank()) return;
+        updateRequested = true;
+        updateState = UpdateState.DOWNLOADING;
+        updateReceived = 0;
+        updateChangedAt = System.nanoTime();
+        JsonObject request = new JsonObject();
+        request.addProperty("t", "MOD_UPDATE_REQUEST");
+        request.addProperty("version", updateVersion);
+        send(request);
+    }
+
     @SubscribeEvent
     public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
         resetSession();
@@ -65,8 +93,13 @@ public final class UiClient {
         if(chunks!=null&&System.nanoTime()-lastChunk>15_000_000_000L){
             chunks=null;transfer=null;EcosHud.syncAbort();say("界面定义同步超时，保留原定义");
         }
-        if(modChunks!=null&&System.nanoTime()-lastModChunk>15_000_000_000L){
+        long now = System.nanoTime();
+        if(modChunks!=null&&now-lastModChunk>15_000_000_000L){
             modChunks=null;modTransfer=null;
+            if(updateState==UpdateState.DOWNLOADING){updateState=UpdateState.AVAILABLE;updateRequested=false;}
+        }
+        if(updateState==UpdateState.DOWNLOADING&&updateReceived==0&&now-updateChangedAt>10_000_000_000L){
+            updateState=UpdateState.FAILED;updateChangedAt=now;
         }
         if (!helloSent) {
             if (++ticks >= 40) sendHello();
@@ -91,6 +124,8 @@ public final class UiClient {
         pendingSequence = null;
         pendingPublicationDate = null;
         modTransfer = null; modVersion = null; modSha = null; modChunks = null; modSize = 0;
+        updateState = UpdateState.NONE; updateVersion = ""; updateSha = "";
+        updateSize = 0; updateTotal = 0; updateReceived = 0; updateRequested = false;
         EcosHud.clear(); EcosMusic.clear(); DistrictOverlay.clear();
     }
 
@@ -126,6 +161,7 @@ public final class UiClient {
                 case "DEF_BEGIN" -> onDefBegin(o);
                 case "DEF_CHUNK" -> onDefChunk(o);
                 case "DEF_END" -> onDefEnd(o);
+                case "MOD_UPDATE_AVAILABLE" -> onModUpdateAvailable(o);
                 case "MOD_UPDATE" -> onModUpdate(o);
                 case "MOD_CHUNK" -> onModChunk(o);
                 case "MOD_UPDATE_END" -> onModUpdateEnd(o);
@@ -232,6 +268,28 @@ public final class UiClient {
         }
     }
 
+    private static void onModUpdateAvailable(JsonObject o) {
+        String version = UiDocument.string(o, "version", "");
+        String sha = UiDocument.string(o, "sha256", "");
+        int size = UiDocument.integer(o, "size", 0, 1, 5_000_000);
+        int total = UiDocument.integer(o, "total", 0, 0, 64);
+        if (!version.matches("[0-9A-Za-z._-]{1,40}") || !sha.matches("[0-9a-fA-F]{64}") || total <= 0) {
+            return;
+        }
+        updateVersion = version;
+        updateSha = sha;
+        updateSize = size;
+        updateTotal = total;
+        updateReceived = 0;
+        updateChangedAt = System.nanoTime();
+        updateRequested = false;
+        updateState = ModUpdater.isStaged(version) ? UpdateState.DONE : UpdateState.AVAILABLE;
+        LOG.info("ECOS UI 服务端可用更新 {} → {}（打开菜单后下载）", EcosUi.VERSION, version);
+        if (Minecraft.getInstance().screen instanceof EcosUiScreen) {
+            requestUpdateIfAvailable();
+        }
+    }
+
     private static void onModUpdate(JsonObject o) {
         String transfer = UiDocument.string(o, "transfer", "");
         String version = UiDocument.string(o, "version", "");
@@ -240,6 +298,7 @@ public final class UiClient {
         int total = UiDocument.integer(o, "total", 0, 0, 64);
         if (!version.matches("[0-9A-Za-z._-]{1,40}") || !sha.matches("[0-9a-fA-F]{64}") || total <= 0) {
             modChunks = null;
+            updateState = UpdateState.FAILED;
             return;
         }
         modTransfer = transfer;
@@ -248,6 +307,14 @@ public final class UiClient {
         modSize = size;
         modChunks = new String[total];
         lastModChunk = System.nanoTime();
+        updateVersion = version;
+        updateSha = sha;
+        updateSize = size;
+        updateTotal = total;
+        updateReceived = 0;
+        updateRequested = true;
+        updateState = UpdateState.DOWNLOADING;
+        updateChangedAt = System.nanoTime();
         LOG.info("ECOS UI 收到客户端更新 {}{} ({}B, {} chunks)", EcosUi.VERSION,
                 version.compareTo(EcosUi.VERSION) == 0 ? "" : " → " + version, size, total);
     }
@@ -261,6 +328,11 @@ public final class UiClient {
         if (data.length() > 12000) return;
         modChunks[index] = data;
         lastModChunk = System.nanoTime();
+        int received = 0;
+        for (String chunk : modChunks) if (chunk != null) received++;
+        updateReceived = received;
+        updateState = UpdateState.DOWNLOADING;
+        updateChangedAt = System.nanoTime();
     }
 
     private static void onModUpdateEnd(JsonObject o) {
@@ -275,9 +347,13 @@ public final class UiClient {
             }
             byte[] bytes = Base64.getDecoder().decode(sb.toString());
             ModUpdater.stage(bytes, modVersion, modSha, modSize);
+            updateState = UpdateState.DONE;
+            updateChangedAt = System.nanoTime();
             say("ECOS UI " + modVersion + " 已下载，退出游戏后自动替换，下次启动生效");
             LOG.info("ECOS UI 更新 {} 已暂存，退出游戏后替换", modVersion);
         } catch (Throwable t) {
+            updateState = UpdateState.FAILED;
+            updateChangedAt = System.nanoTime();
             LOG.warn("ECOS UI 更新下载失败", t);
             say("ECOS UI 更新下载失败，请稍后重试");
         } finally {

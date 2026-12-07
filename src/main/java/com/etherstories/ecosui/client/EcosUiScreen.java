@@ -71,6 +71,7 @@ public final class EcosUiScreen extends Screen {
         this.model=model;this.liveTicker=array(model,"ticker");
         this.pageId=string(model,"page","");
         reloadDefinition();
+        UiClient.requestUpdateIfAvailable();
     }
     public void update(JsonObject next) {
         if(next==null || closing!=0) return;
@@ -248,9 +249,51 @@ public final class EcosUiScreen extends Screen {
         g.drawString(font,"ESC",right-34,bottom-12,doc.muted,false);
         if(doc.cornerMark) for(int i=0;i<10;i++)g.fill(right-10+i,bottom-1-i,right,bottom-i,doc.accent);
         super.render(g,mx,my,partial);
+        drawUpdateBubble(g,right,bottom,footerH);
         } finally { g.disableScissor(); }
         } finally { g.disableScissor(); if(!inputReady) zones.clear(); }
     }
+    /** ECOS 风格右下角气泡：客户端模组下载进度 / 重启提示。 */
+    private void drawUpdateBubble(GuiGraphics g,int right,int bottom,int footerH) {
+        UiClient.UpdateStatus status=UiClient.updateStatus();
+        if(status.state()==UiClient.UpdateState.NONE||status.state()==UiClient.UpdateState.AVAILABLE)return;
+        int bw=Math.min(238,Math.max(120,contentW-12));
+        int bh=status.state()==UiClient.UpdateState.DOWNLOADING?52:44;
+        int bx=right-bw-8, by=bottom-footerH-bh-8;
+        if(bx<contentX-8||by<contentY)return;
+        String title,body; int bodyColor=doc.muted;
+        String version=status.version()==null?"":status.version();
+        switch(status.state()) {
+            case DOWNLOADING -> {
+                title="ECOS UI 更新";
+                body="正在下载 "+version+"  "+Math.round(status.progress()*100)+"%";
+            }
+            case DONE -> {
+                title="ECOS UI "+version+" 已就绪";
+                body="重启客户端应用最新版本";
+                bodyColor=doc.accent;
+            }
+            default -> {
+                title="ECOS UI 更新失败";
+                body="请重新进入服务器后重试";
+            }
+        }
+        g.fill(bx+2,by+3,bx+bw+2,by+bh+3,0x44000000);
+        g.fill(bx,by,bx+bw,by+bh,doc.rail);
+        g.fill(bx,by,bx+2,by+bh,doc.accent);
+        g.fill(bx,by,bx+bw,by+1,doc.line);
+        g.fill(bx,by+bh-1,bx+bw,by+bh,doc.line);
+        g.fill(bx+bw-1,by,bx+bw,by+bh,doc.line);
+        g.drawString(font,fit(title,bw-14),bx+9,by+6,doc.ink,false);
+        g.drawString(font,fit(body,bw-14),bx+9,by+20,bodyColor,false);
+        if(status.state()==UiClient.UpdateState.DOWNLOADING) {
+            int tx=bx+9,ty=by+bh-10,tw=Math.max(1,bw-18);
+            g.fill(tx,ty,tx+tw,ty+3,doc.line);
+            int fill=(int)Math.round(tw*status.progress());
+            if(fill>0)g.fill(tx,ty,tx+fill,ty+3,doc.accent);
+        }
+    }
+
     private void drawNav(GuiGraphics g,int mx,int my,boolean rail) {
         if(navW<=0 || navH<=0) return;
         if(bookmarks) { drawBookmarks(g,mx,my); return; }
