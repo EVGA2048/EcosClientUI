@@ -9,7 +9,7 @@ import net.neoforged.fml.common.Mod;
 @Mod(EcosUi.MODID)
 public final class EcosUi {
     public static final String MODID = "ecos_ui";
-    public static final String VERSION = "0.9.11";
+    public static final String VERSION = "0.9.12";
     public static final int PROTOCOL = 1;
 
     public EcosUi() {
