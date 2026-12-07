@@ -65,7 +65,8 @@ public final class UiClient {
 
     /** 打开 ECOS 菜单时调用：服务端已通知有新版，才真正请求 jar。 */
     static void requestUpdateIfAvailable() {
-        if (updateRequested || updateState != UpdateState.AVAILABLE || updateVersion.isBlank()) return;
+        if (updateRequested || updateVersion.isBlank()
+                || (updateState != UpdateState.AVAILABLE && updateState != UpdateState.FAILED)) return;
         updateRequested = true;
         updateState = UpdateState.DOWNLOADING;
         updateReceived = 0;
@@ -99,7 +100,7 @@ public final class UiClient {
             if(updateState==UpdateState.DOWNLOADING){updateState=UpdateState.AVAILABLE;updateRequested=false;}
         }
         if(updateState==UpdateState.DOWNLOADING&&updateReceived==0&&now-updateChangedAt>10_000_000_000L){
-            updateState=UpdateState.FAILED;updateChangedAt=now;
+            updateState=UpdateState.FAILED;updateRequested=false;updateChangedAt=now;
         }
         if (!helloSent) {
             if (++ticks >= 40) sendHello();
@@ -353,6 +354,7 @@ public final class UiClient {
             LOG.info("ECOS UI 更新 {} 已暂存，退出游戏后替换", modVersion);
         } catch (Throwable t) {
             updateState = UpdateState.FAILED;
+            updateRequested = false;
             updateChangedAt = System.nanoTime();
             LOG.warn("ECOS UI 更新下载失败", t);
             say("ECOS UI 更新下载失败，请稍后重试");
