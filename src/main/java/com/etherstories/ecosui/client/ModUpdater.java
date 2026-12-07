@@ -77,8 +77,8 @@ final class ModUpdater {
             String scriptName = windows ? "apply-update.ps1" : "apply-update.sh";
             Path script = STAGING.resolve(scriptName);
             Files.writeString(script, windows
-                    ? windowsScript(current, backup, pending, target, pid)
-                    : unixScript(current, backup, pending, target, pid), StandardCharsets.UTF_8);
+                    ? windowsScript(backup, pending, target, pid)
+                    : unixScript(backup, pending, target, pid), StandardCharsets.UTF_8);
 
             ProcessBuilder builder;
             if (windows) {
@@ -128,18 +128,22 @@ final class ModUpdater {
         }
     }
 
-    private static String windowsScript(Path oldJar, Path backup, Path pending, Path target, long pid) {
-        String o = ps(oldJar.toString());
-        String b = ps(backup.toString());
+    private static String windowsScript(Path backup, Path pending, Path target, long pid) {
+        String mods = ps(MODS.toString());
+        String backupDir = ps(backup.toString());
         String p = ps(pending.toString());
         String t = ps(target.toString());
         return "$ErrorActionPreference = 'SilentlyContinue'\n"
                 + "Wait-Process -Id " + pid + " -Timeout 86400\n"
                 + "Start-Sleep -Seconds 2\n"
                 + "for ($i = 0; $i -lt 120; $i++) {\n"
-                + "  if (-not (Test-Path -LiteralPath " + o + ")) { break }\n"
-                + "  try { Move-Item -LiteralPath " + o + " -Destination " + b
-                + " -Force -ErrorAction Stop; break } catch { Start-Sleep -Seconds 1 }\n"
+                + "  $jars = @(Get-ChildItem -Path (Join-Path " + mods + " 'ecos-ui-*.jar') -ErrorAction SilentlyContinue)\n"
+                + "  if ($jars.Count -eq 0) { break }\n"
+                + "  foreach ($jar in $jars) {\n"
+                + "    Move-Item -LiteralPath $jar.FullName -Destination "
+                + "(Join-Path " + backupDir + " ($jar.Name + '.bak_update')) -Force -ErrorAction SilentlyContinue\n"
+                + "  }\n"
+                + "  Start-Sleep -Seconds 1\n"
                 + "}\n"
                 + "for ($i = 0; $i -lt 120; $i++) {\n"
                 + "  try { Move-Item -LiteralPath " + p + " -Destination " + t
@@ -147,8 +151,8 @@ final class ModUpdater {
                 + "}\n";
     }
 
-    private static String unixScript(Path oldJar, Path backup, Path pending, Path target, long pid) {
-        String o = sh(oldJar.toString());
+    private static String unixScript(Path backup, Path pending, Path target, long pid) {
+        String mods = sh(MODS.toString());
         String b = sh(backup.toString());
         String p = sh(pending.toString());
         String t = sh(target.toString());
@@ -156,8 +160,12 @@ final class ModUpdater {
                 + "while kill -0 " + pid + " 2>/dev/null; do sleep 1; done\n"
                 + "sleep 2\n"
                 + "i=0\n"
-                + "while [ -e " + o + " ] && [ \"$i\" -lt 120 ]; do\n"
-                + "  if mv -f " + o + " " + b + " 2>/dev/null; then break; fi\n"
+                + "while [ \"$i\" -lt 120 ]; do\n"
+                + "  found=0\n"
+                + "  for f in " + mods + "/ecos-ui-*.jar; do\n"
+                + "    if [ -e \"$f\" ]; then found=1; mv -f \"$f\" " + b + "/\"$(basename \"$f\")\".bak_update 2>/dev/null; fi\n"
+                + "  done\n"
+                + "  if [ \"$found\" -eq 0 ]; then break; fi\n"
                 + "  i=$((i+1)); sleep 1\n"
                 + "done\n"
                 + "i=0\n"
