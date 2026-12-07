@@ -285,6 +285,9 @@ public final class UiClient {
         updateChangedAt = System.nanoTime();
         updateRequested = false;
         updateState = ModUpdater.isStaged(version) ? UpdateState.DONE : UpdateState.AVAILABLE;
+        if (updateState == UpdateState.DONE) {
+            ModUpdater.ensureScheduled(version);
+        }
         LOG.info("ECOS UI 服务端可用更新 {} → {}（打开菜单后下载）", EcosUi.VERSION, version);
         if (Minecraft.getInstance().screen instanceof EcosUiScreen) {
             requestUpdateIfAvailable();

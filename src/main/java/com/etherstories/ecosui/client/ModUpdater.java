@@ -6,12 +6,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -72,7 +70,7 @@ final class ModUpdater {
             Path target = MODS.resolve("ecos-ui-" + version + ".jar");
             Files.createDirectories(BACKUP);
             long pid = ProcessHandle.current().pid();
-            launchUpdater(pending, target, pid);
+            launchUpdater(current, pending, target, pid);
             scheduled = true;
             LOG.info("ECOS UI 自动更新已排队: {} → {}", current.getFileName(), target.getFileName());
         } catch (Throwable t) {
@@ -81,22 +79,38 @@ final class ModUpdater {
     }
 
     /**
-     * 用同一个 Java 运行时启动独立替换器。替换器类从模组 jar 里取出到暂存目录，
-     * 只依赖 JDK，Windows 用 javaw 避免控制台窗口，不经过 PowerShell/shell，
-     * 降低杀软对“隐藏脚本 + Bypass 执行策略”的误报。
+     * 上次替换被拦截/进程被杀时，pending 还在；下次进服收到同一版本的更新通知时，
+     * 重新拉起替换器，避免一直显示“已就绪”却永远不替换。
      */
-    private static void launchUpdater(Path pending, Path target, long pid) throws Exception {
-        Path classes = STAGING.resolve("classes");
-        Path classFile = classes.resolve("dev/ecosui/updater/EcosUpdateMain.class");
-        Files.createDirectories(classFile.getParent());
-        try (InputStream in = EcosUi.class.getResourceAsStream(
-                "/dev/ecosui/updater/EcosUpdateMain.class")) {
-            if (in == null) {
-                throw new IOException("内嵌更新器类缺失");
-            }
-            Files.copy(in, classFile, StandardCopyOption.REPLACE_EXISTING);
+    static void ensureScheduled(String version) {
+        if (scheduled || version == null) {
+            return;
         }
+        Path pending = STAGING.resolve("ecos-ui-" + version + ".jar.pending");
+        if (!Files.isRegularFile(pending)) {
+            return;
+        }
+        try {
+            Path current = currentJar();
+            if (current == null) {
+                return;
+            }
+            Path target = MODS.resolve("ecos-ui-" + version + ".jar");
+            Files.createDirectories(BACKUP);
+            launchUpdater(current, pending, target, ProcessHandle.current().pid());
+            scheduled = true;
+            LOG.info("ECOS UI 重新排队未完成的替换: {}", pending.getFileName());
+        } catch (Throwable t) {
+            LOG.warn("ECOS UI 重新排队替换失败", t);
+        }
+    }
 
+    /**
+     * 用游戏同一个 Java 运行时启动替换器，直接把正在运行的模组 jar 当 classpath，
+     * 不再往 mods 里写额外的 .class 文件。Windows 用 javaw 避免控制台窗口，
+     * 不经过 PowerShell/shell，降低杀软的脚本/dropper 误报。
+     */
+    private static void launchUpdater(Path jar, Path pending, Path target, long pid) throws Exception {
         String javaHome = System.getProperty("java.home");
         boolean windows = System.getProperty("os.name", "")
                 .toLowerCase(Locale.ROOT).startsWith("windows");
@@ -105,7 +119,7 @@ final class ModUpdater {
             java = Path.of(javaHome, "bin", windows ? "java.exe" : "java");
         }
         ProcessBuilder builder = new ProcessBuilder(
-                java.toString(), "-cp", classes.toString(),
+                java.toString(), "-cp", jar.toString(),
                 "dev.ecosui.updater.EcosUpdateMain",
                 Long.toString(pid), MODS.toString(), BACKUP.toString(),
                 pending.toString(), target.toString());
